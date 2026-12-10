@@ -41,6 +41,8 @@ func main() {
 		credsPath = flag.String("creds", "secrets/owner.env", "credentials file (KEY=VALUE)")
 		prefix    = flag.String("prefix", "OWNER", "credential prefix: <PREFIX>_HANDLE and <PREFIX>_APP_PASSWORD")
 		dir       = flag.String("dir", "lexicons", "directory holding the Lexicon JSON files")
+		pdsURL    = flag.String("pds", "", "PDS base URL (default: PDS in the credentials file)")
+		handle    = flag.String("handle", "", "account handle (default: <PREFIX>_HANDLE in the credentials file)")
 		doPublish = flag.Bool("publish", false, "write the schema records")
 		doDelete  = flag.Bool("delete", false, "delete the schema records")
 		doResolve = flag.Bool("resolve", true, "resolve each NSID by hand: DNS TXT, DID document, record")
@@ -59,12 +61,22 @@ func main() {
 	if err != nil {
 		die("%v", err)
 	}
-	handle, password := creds[*prefix+"_HANDLE"], creds[*prefix+"_APP_PASSWORD"]
-	if handle == "" || password == "" {
-		die("%s needs %s_HANDLE and %s_APP_PASSWORD", *credsPath, *prefix, *prefix)
+	h, password := *handle, creds[*prefix+"_APP_PASSWORD"]
+	if h == "" {
+		h = creds[*prefix+"_HANDLE"]
 	}
-	c := pds.New(creds["PDS"])
-	a := &pds.Account{Handle: handle, Password: password}
+	if h == "" || password == "" {
+		die("%s needs %s_HANDLE (or -handle) and %s_APP_PASSWORD", *credsPath, *prefix, *prefix)
+	}
+	base := *pdsURL
+	if base == "" {
+		base = creds["PDS"]
+	}
+	if base == "" {
+		die("%s needs PDS (or -pds)", *credsPath)
+	}
+	c := pds.New(base)
+	a := &pds.Account{Handle: h, Password: password}
 	if err := c.Login(a); err != nil {
 		die("%v", err)
 	}
