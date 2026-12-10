@@ -7,7 +7,7 @@ import { BrowserOAuthClient } from '@atproto/oauth-client-browser'
 const RULES = 'RULESET-1'
 const NSID_GAME = 'net.radiantware.uttt.game'
 const NSID_MOVE = 'net.radiantware.uttt.move'
-const POLL_MS = 5000
+const POLL_MS = 2000
 
 type Move = { board: number; cell: number }
 type GameView = {
@@ -38,6 +38,16 @@ let me: string | null = null
 let current: GetGame | null = null
 let chain: ChainMove[] = []
 let pollTimer: number | undefined
+// A move is written to the repository immediately, but this page only learns about it when
+// the indexer has seen it. Until then the derived board still says it is your turn, and a
+// second click would write a second move citing the same predecessor — which is a fork, and
+// a fork is frozen. So one move is in flight at a time, and the board is read-only until the
+// index catches up.
+let inFlight: { turn: number; board: number; cell: number } | null = null
+// The move just written, drawn locally so the board responds immediately. It is replaced by
+// the server's version as soon as the index reports it, and it is only ever drawn over an
+// empty cell, so it cannot disagree with the truth for long.
+let pendingCell: { board: number; cell: number; mark: 'X' | 'O' } | null = null
 
 async function boot(): Promise<void> {
   client = await BrowserOAuthClient.load({
@@ -158,26 +168,36 @@ async function onNewGame(ev: Event): Promise<void> {
 async function showTable(gameUri: string): Promise<void> {
   el('table').hidden = false
   el('lobby').hidden = true
-  const refresh = async (): Promise<void> => {
+
+  const refresh = async (): Promise<boolean> => {
     try {
-      const state = await fetchGame(gameUri)
-      const chainRes = await fetch(
-        `${api}/xrpc/net.radiantware.uttt.getChain?game=${encodeURIComponent(gameUri)}`,
-      )
-      chain = chainRes.ok ? ((await chainRes.json()) as GetChain).moves : []
+      const next = await fetchGame(gameUri)
+      chain = await fetchChain(gameUri)
       const previous = current
-      current = state
-      if (previous && diverged(previous, state)) {
+      current = next
+      if (previous && diverged(previous, next)) {
         showNotice('The board changed while you were playing, so it was refreshed from the repositories.')
       }
       render()
-    } catch (err) {
-      showNotice(`Could not read the game: ${String((err as Error).message ?? err)}`)
+      return true
+    } catch {
+      return false
     }
   }
-  await refresh()
+
+  // The game record lives in a repository, and this page can only show it once the indexer
+  // has seen it: usually a second, occasionally longer. Waiting quietly beats an error.
+  if (!(await refresh())) {
+    el('status').textContent = 'Waiting for the game to appear in the index…'
+    const deadline = Date.now() + 20000
+    while (!(await refresh()) && Date.now() < deadline) await sleep(700)
+    if (!current || current.game.uri !== gameUri) {
+      showNotice('The game is in your repository, but the index has not caught up yet. Reload in a moment.')
+      return
+    }
+  }
   window.clearInterval(pollTimer)
-  pollTimer = window.setInterval(refresh, POLL_MS)
+  pollTimer = window.setInterval(() => void refresh(), POLL_MS)
 }
 
 async function fetchGame(gameUri: string): Promise<GetGame> {
@@ -202,7 +222,11 @@ function render(): void {
   const status = el('status')
   status.textContent = ''
   const line = document.createElement('span')
-  line.innerHTML = `<strong>${whoTurn(state, game)}</strong> to move · ${describe(state.result)} · ${game.moveCount} moves`
+  if (inFlight) {
+    line.textContent = 'Your move is written. Waiting for the network to catch up…'
+  } else {
+    line.innerHTML = `<strong>${whoTurn(state, game)}</strong> to move · ${describe(state.result)} · ${game.moveCount} moves`
+  }
   status.append(line)
 
   const playable = new Set(legal.map((m) => `${m.board}:${m.cell}`))
@@ -228,8 +252,11 @@ function render(): void {
       if (mark === 'X' || mark === 'O') {
         cell.classList.add(mark)
         cell.textContent = mark
+      } else if (pendingCell && pendingCell.board === b && pendingCell.cell === c) {
+        cell.classList.add(pendingCell.mark, 'pending')
+        cell.textContent = pendingCell.mark
       }
-      if (playable.has(`${b}:${c}`) && agent) {
+      if (playable.has(`${b}:${c}`) && agent && !inFlight) {
         cell.classList.add('playable')
         cell.addEventListener('click', () => void play(b, c))
       } else {
@@ -254,37 +281,80 @@ function render(): void {
 }
 
 async function play(board: number, cell: number): Promise<void> {
-  if (!agent || !me || !current) return
+  if (!agent || !me || !current || inFlight) return
   const head = chain.at(-1)
   const turn = chain.length
-  const record = {
-    $type: NSID_MOVE,
-    game: current.game.uri,
-    turn,
-    board,
-    cell,
-    ...(head ? { prev: { uri: head.uri, cid: head.cid } } : {}),
-    createdAt: new Date().toISOString(),
-  }
+  const createdAt = new Date().toISOString()
+  inFlight = { turn, board, cell }
+  pendingCell = { board, cell, mark: current.state.turn }
+  render() // lock the board before the first await, so a second click cannot slip in
+
   try {
-    await agent.com.atproto.repo.createRecord({ repo: me, collection: NSID_MOVE, record })
+    const res = await agent.com.atproto.repo.createRecord({
+      repo: me,
+      collection: NSID_MOVE,
+      record: {
+        $type: NSID_MOVE,
+        game: current.game.uri,
+        turn,
+        board,
+        cell,
+        ...(head ? { prev: { uri: head.uri, cid: head.cid } } : {}),
+        createdAt,
+      },
+    })
+    chain = [
+      ...chain,
+      {
+        uri: res.data.uri,
+        cid: res.data.cid,
+        ...(head ? { prev: { uri: head.uri, cid: head.cid } } : {}),
+        author: me,
+        turn,
+        board,
+        cell,
+        createdAt,
+      },
+    ]
+    await waitForIndex(turn + 1)
   } catch (err) {
-    showNotice(`The move was rejected: ${String((err as Error).message ?? err)}`)
-    return
+    showNotice(`The move was not written: ${String((err as Error).message ?? err)}`)
+  } finally {
+    inFlight = null
+    // Keep drawing the move until the server agrees it exists; once it does, the derived
+    // board owns that cell.
+    if (current && current.state.cells[board * 9 + cell] !== '.') pendingCell = null
+    render()
   }
-  // Optimistic: show it at once, then reconcile against the derived board. If the server
-  // disagrees, the next poll replaces this with the truth and says so.
-  const cellEl = el('board').children[board]?.children[cell] as HTMLElement | undefined
-  if (cellEl) {
-    cellEl.classList.add('pending', current.state.turn)
-    cellEl.textContent = current.state.turn
+}
+
+// waitForIndex polls until the derived board has at least `moves` moves, which is how this
+// page learns that the indexer has caught up with what was just written.
+async function waitForIndex(moves: number): Promise<void> {
+  const deadline = Date.now() + 20000
+  while (Date.now() < deadline) {
+    try {
+      const next = await fetchGame(current?.game.uri ?? "")
+      if (next.game.moveCount >= moves) {
+        current = next
+        chain = await fetchChain(next.game.uri)
+        return
+      }
+    } catch {
+      // not indexed yet: keep waiting rather than reporting an error
+    }
+    await sleep(600)
   }
-  const state = await fetchGame(current.game.uri)
-  current = state
-  chain = ((await (await fetch(
-    `${api}/xrpc/net.radiantware.uttt.getChain?game=${encodeURIComponent(state.game.uri)}`,
-  )).json()) as GetChain).moves
-  render()
+  showNotice('Your move is in your repository, but the index has not caught up yet. It will appear here shortly.')
+}
+
+async function fetchChain(gameUri: string): Promise<ChainMove[]> {
+  const res = await fetch(`${api}/xrpc/net.radiantware.uttt.getChain?game=${encodeURIComponent(gameUri)}`)
+  return res.ok ? ((await res.json()) as GetChain).moves : []
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
 function whoTurn(state: StateView, game: GameView): string {

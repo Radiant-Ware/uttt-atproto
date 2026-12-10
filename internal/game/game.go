@@ -87,6 +87,7 @@ func Resolve(g Game, records []Record, now time.Time) (View, error) {
 		byURI[r.URI] = r
 	}
 
+	dedupe(byURI)
 	chain, err := order(byURI, g)
 	if err != nil {
 		return View{Game: g, Status: Disputed}, err
@@ -111,6 +112,36 @@ func Resolve(g Game, records []Record, now time.Time) (View, error) {
 	}
 	v.Status = status(v, now)
 	return v, nil
+}
+
+// dedupe drops records that are the same move written twice: same author, turn, board and
+// cell. A retried write or a double click on one cell changes only the timestamp and the
+// CID, so keeping one of them loses nothing. Two *different* moves for the same turn are a
+// fork and stay one (order reports it).
+func dedupe(byURI map[string]Record) {
+	type key struct {
+		author string
+		turn   int
+		board  int
+		cell   int
+	}
+	kept := map[key]string{}
+	for uri, r := range byURI {
+		k := key{pds.AuthorOf(uri), r.Value.Turn, r.Value.Board, r.Value.Cell}
+		first, seen := kept[k]
+		if !seen {
+			kept[k] = uri
+			continue
+		}
+		// Keep a deterministic one: the lexicographically smaller URI, so both players and
+		// the index agree whichever record arrives first.
+		if uri < first {
+			delete(byURI, first)
+			kept[k] = uri
+			continue
+		}
+		delete(byURI, uri)
+	}
 }
 
 // order walks the chain forward from the move that has no prev, one successor at a

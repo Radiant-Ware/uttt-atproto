@@ -196,6 +196,7 @@ func TestResolveForked(t *testing.T) {
 		extra := recs[len(recs)-1]
 		extra.URI = extra.URI + "fork"
 		extra.CID = "bafyreifork"
+		extra.Value.Cell = (extra.Value.Cell + 1) % 9 // a different move, not a retry
 		fork = append(fork, extra)
 		if _, err := Resolve(g, fork, time.Now()); !errors.Is(err, ErrForked) {
 			t.Fatalf("got %v, want ErrForked", err)
@@ -207,6 +208,7 @@ func TestResolveForked(t *testing.T) {
 		extra := recs[0]
 		extra.URI = extra.URI + "second"
 		extra.CID = "bafyreisecond"
+		extra.Value.Cell = (extra.Value.Cell + 1) % 9 // a different move, not a retry
 		fork = append(fork, extra)
 		if _, err := Resolve(g, fork, time.Now()); !errors.Is(err, ErrForked) {
 			t.Fatalf("got %v, want ErrForked", err)
@@ -219,6 +221,7 @@ func TestResolveDisputedStatus(t *testing.T) {
 	fork := append([]Record{}, recs...)
 	extra := recs[len(recs)-1]
 	extra.URI += "fork"
+	extra.Value.Cell = (extra.Value.Cell + 1) % 9 // a different move, not a retry
 	fork = append(fork, extra)
 	v, err := Resolve(g, fork, time.Now())
 	if !errors.Is(err, ErrForked) {

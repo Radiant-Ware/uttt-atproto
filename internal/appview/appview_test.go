@@ -181,6 +181,7 @@ func TestGetGameErrors(t *testing.T) {
 	forked := newFixture(t, func(s *fixtureSource) {
 		extra := s.records[len(s.records)-1]
 		extra.URI += "fork"
+		extra.Value.Cell = (extra.Value.Cell + 1) % 9 // a different move, not a retry
 		s.records = append(s.records, extra)
 	})
 	if rec, body := call(t, server(t, forked), "/xrpc/net.radiantware.uttt.getGame",
