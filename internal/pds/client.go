@@ -194,6 +194,19 @@ func (c *Client) ListRecords(repo, collection string) ([]Entry, error) {
 	}
 }
 
+// GetRecord fetches one record by repository, collection and key.
+func (c *Client) GetRecord(repo, collection, rkey string) (Entry, error) {
+	q := url.Values{}
+	q.Set("repo", repo)
+	q.Set("collection", collection)
+	q.Set("rkey", rkey)
+	var out Entry
+	if err := c.Do(http.MethodGet, "/xrpc/com.atproto.repo.getRecord?"+q.Encode(), "", nil, &out); err != nil {
+		return out, fmt.Errorf("getRecord %s/%s/%s: %w", repo, collection, rkey, err)
+	}
+	return out, nil
+}
+
 // DeleteRecord removes the record an AT-URI names.
 func (c *Client) DeleteRecord(a *Account, uri string) error {
 	collection, rkey, err := splitURI(uri)
