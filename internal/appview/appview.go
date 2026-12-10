@@ -9,6 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -27,15 +30,62 @@ type Source interface {
 	GamesForActor(ctx context.Context, did string, limit int) ([]game.Game, error)
 }
 
-// Server answers XRPC queries. Now is injectable so status derivation is testable.
+// Scopes this client asks for: the minimum to write its own records, and the atproto
+// scope the profile requires. Never a wildcard repo scope.
+const Scopes = "atproto repo:net.radiantware.uttt.move?action=create repo:net.radiantware.uttt.game?action=create"
+
+// Server answers XRPC queries, serves the client, and publishes the OAuth client
+// metadata that the client_id points at. Now is injectable so status derivation is
+// testable.
 type Server struct {
 	src Source
 	now func() time.Time
+	// PublicURL is the origin the client is served from, e.g. https://uttt.wickd.xyz.
+	// It is the client_id's origin, so it cannot be guessed from the request: a proxy
+	// in front may rewrite Host.
+	PublicURL string
+	// WebDir is the built client. Empty means no client is served.
+	WebDir string
 }
 
 // New returns a server over src.
 func New(src Source) *Server {
 	return &Server{src: src, now: time.Now}
+}
+
+// ClientMetadata is the document the OAuth client_id resolves to. Every field here is
+// load-bearing: the scope must be declared before it can be requested, and the redirect
+// URI must match what the client actually sends.
+type ClientMetadata struct {
+	ClientID              string   `json:"client_id"`
+	ClientName            string   `json:"client_name"`
+	ClientURI             string   `json:"client_uri"`
+	ApplicationType       string   `json:"application_type"`
+	GrantTypes            []string `json:"grant_types"`
+	Scope                 string   `json:"scope"`
+	ResponseTypes         []string `json:"response_types"`
+	RedirectURIs          []string `json:"redirect_uris"`
+	DPoPBoundAccessTokens bool     `json:"dpop_bound_access_tokens"`
+	// Public clients do not authenticate at the token endpoint. The field is optional in
+	// the spec, but leaving it out makes some clients assume the OAuth default
+	// (client_secret_basic) and refuse the metadata outright.
+	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method"`
+}
+
+// Metadata is the client metadata for this deployment.
+func (s *Server) Metadata() ClientMetadata {
+	return ClientMetadata{
+		ClientID:                s.PublicURL + "/client-metadata.json",
+		ClientName:              "uttt-on-atproto",
+		ClientURI:               s.PublicURL + "/",
+		ApplicationType:         "web",
+		GrantTypes:              []string{"authorization_code", "refresh_token"},
+		Scope:                   Scopes,
+		ResponseTypes:           []string{"code"},
+		RedirectURIs:            []string{s.PublicURL + "/oauth/callback"},
+		DPoPBoundAccessTokens:   true,
+		TokenEndpointAuthMethod: "none",
+	}
 }
 
 // ServeHTTP routes the XRPC methods this service implements.
@@ -48,11 +98,38 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/healthz":
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
+	case r.URL.Path == "/client-metadata.json":
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(s.Metadata())
 	case strings.HasPrefix(r.URL.Path, "/xrpc/"):
 		s.xrpc(w, r)
+	case s.WebDir != "":
+		s.serveClient(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// serveClient serves the built browser client, falling back to index.html so the OAuth
+// callback path (/oauth/callback) lands in the app rather than a 404.
+func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	clean := path.Clean("/" + r.URL.Path)
+	file := filepath.Join(s.WebDir, clean)
+	if info, err := os.Stat(file); err == nil && !info.IsDir() {
+		http.ServeFile(w, r, file)
+		return
+	}
+	index := filepath.Join(s.WebDir, "index.html")
+	if _, err := os.Stat(index); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, index)
 }
 
 func (s *Server) xrpc(w http.ResponseWriter, r *http.Request) {

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,8 +22,10 @@ import (
 
 func main() {
 	var (
-		dbURL = flag.String("db", os.Getenv("DATABASE_URL"), "Postgres URL")
-		addr  = flag.String("addr", ":8090", "listen address")
+		dbURL  = flag.String("db", os.Getenv("DATABASE_URL"), "Postgres URL")
+		addr   = flag.String("addr", ":8090", "listen address")
+		public = flag.String("public-url", "https://uttt.wickd.xyz", "origin the client is served from (the client_id's origin)")
+		web    = flag.String("web", "client/dist", "directory of the built browser client")
 	)
 	flag.Parse()
 	if *dbURL == "" {
@@ -38,9 +41,13 @@ func main() {
 	}
 	defer st.Close()
 
+	handler := appview.New(st)
+	handler.PublicURL = strings.TrimSuffix(*public, "/")
+	handler.WebDir = *web
+
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           appview.New(st),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
