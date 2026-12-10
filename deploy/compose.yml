@@ -1,0 +1,55 @@
+# Deployment for the VPS: Postgres, the appview, and the indexer (the indexer runs as a
+# separate container with the same image and different arguments).
+#
+# Caddy terminates TLS for uttt.wickd.xyz and proxies to 127.0.0.1:8090, which is why the
+# appview uses host networking: it binds the loopback address the proxy expects and reaches
+# the database on 127.0.0.1:5432 without publishing anything to the world.
+services:
+  db:
+    image: postgres:17
+    container_name: uttt-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: uttt
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: uttt
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uttt -d uttt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    shm_size: 128mb
+
+  appview:
+    image: uttt-appview
+    container_name: uttt-appview
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+    volumes:
+      - ./web:/web:ro
+    command: ["-addr", "127.0.0.1:8090", "-web", "/web", "-public-url", "https://uttt.wickd.xyz"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  indexer:
+    image: uttt-appview
+    container_name: uttt-indexer
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+    entrypoint: ["/appview-indexer"]
+    command: ["-mode", "tail"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
