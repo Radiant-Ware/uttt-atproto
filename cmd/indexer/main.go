@@ -170,7 +170,19 @@ func tail(ctx context.Context, st *store.Store, client *pds.Client, host string)
 		}
 		fmt.Printf("tail: connected at cursor %d\n", cursor)
 		backoff = time.Second
+		// A cancelled context must reach a blocked ReadMessage: closing the socket is
+		// the only way to unblock it, and without this a SIGTERM leaves the indexer
+		// hanging with an open connection.
+		stop := make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				conn.Close()
+			case <-stop:
+			}
+		}()
 		n, err := pump(ctx, st, client, conn)
+		close(stop)
 		conn.Close()
 		fmt.Printf("tail: %d events, then %v\n", n, err)
 	}
