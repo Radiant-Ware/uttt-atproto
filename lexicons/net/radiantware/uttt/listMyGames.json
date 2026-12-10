@@ -1,0 +1,116 @@
+{
+  "lexicon": 1,
+  "id": "net.radiantware.uttt.listMyGames",
+  "description": "Games an account is a party to.",
+  "defs": {
+    "main": {
+      "type": "query",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actor"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "format": "at-identifier",
+            "description": "The account whose games to list. A parameter rather than auth because reads are public."
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "games"
+          ],
+          "properties": {
+            "cursor": {
+              "type": "string"
+            },
+            "games": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "game"
+                ],
+                "properties": {
+                  "game": {
+                    "type": "ref",
+                    "ref": "#gameView"
+                  },
+                  "yourTurn": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "InvalidActor"
+        }
+      ]
+    },
+    "gameView": {
+      "type": "object",
+      "required": [
+        "uri",
+        "challenger",
+        "opponent",
+        "createdAt",
+        "status",
+        "moveCount"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri"
+        },
+        "challenger": {
+          "type": "string",
+          "format": "did"
+        },
+        "opponent": {
+          "type": "string",
+          "format": "did"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "status": {
+          "type": "string",
+          "knownValues": [
+            "open",
+            "finished",
+            "abandoned",
+            "disputed"
+          ],
+          "description": "Derived: macro win or draw, no move for seven days, or a fork/tampered chain."
+        },
+        "moveCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lastMoveAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    }
+  }
+}

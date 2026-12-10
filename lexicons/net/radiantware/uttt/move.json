@@ -1,0 +1,56 @@
+{
+  "lexicon": 1,
+  "id": "net.radiantware.uttt.move",
+  "description": "One move in one game. Written by whichever player made it, in their own repository, citing the previous move's CID.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A move. The repository owner is the author; turn parity must agree with who is on turn.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "game",
+          "turn",
+          "board",
+          "cell",
+          "createdAt"
+        ],
+        "properties": {
+          "game": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "AT-URI of the challenger's game record."
+          },
+          "turn": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 80,
+            "description": "Zero-based index in the move sequence; turn 0 is X's first move."
+          },
+          "board": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8,
+            "description": "Sub-board index, row-major."
+          },
+          "cell": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8,
+            "description": "Cell index within the sub-board, row-major. Also the sub-board the opponent must play in next, unless it is closed."
+          },
+          "prev": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The previous move in the chain, as {uri, cid}. Absent only at turn 0. A CID alone would not locate the record, so the URI is part of it."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

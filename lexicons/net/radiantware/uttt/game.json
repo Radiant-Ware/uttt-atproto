@@ -1,0 +1,30 @@
+{
+  "lexicon": 1,
+  "id": "net.radiantware.uttt.game",
+  "description": "A challenge to a game of ultimate tic-tac-toe. Written once by the challenger and never updated: the game's state, including whether it is finished, is derived from the move chain.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A game record. Its repository owner is the challenger; `opponent` is the other player.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "opponent",
+          "createdAt"
+        ],
+        "properties": {
+          "opponent": {
+            "type": "string",
+            "format": "did",
+            "description": "DID of the player being challenged."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

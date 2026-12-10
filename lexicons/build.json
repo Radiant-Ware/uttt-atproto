@@ -1,0 +1,14 @@
+[
+  {
+    "package": "lexicon",
+    "prefix": "net.radiantware.uttt",
+    "outdir": "internal/lexicon",
+    "import": "github.com/radiant-ware/uttt-atproto/internal/lexicon"
+  },
+  {
+    "package": "atproto",
+    "prefix": "com.atproto",
+    "outdir": "internal/lexicon/atproto",
+    "import": "github.com/bluesky-social/indigo/api/atproto"
+  }
+]

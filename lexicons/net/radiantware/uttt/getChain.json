@@ -1,0 +1,105 @@
+{
+  "lexicon": 1,
+  "id": "net.radiantware.uttt.getChain",
+  "description": "The raw move chain of a game, so a third party can verify it without trusting this service.",
+  "defs": {
+    "main": {
+      "type": "query",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "game"
+        ],
+        "properties": {
+          "game": {
+            "type": "string",
+            "format": "at-uri"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "game",
+            "moves"
+          ],
+          "properties": {
+            "game": {
+              "type": "string",
+              "format": "at-uri"
+            },
+            "moves": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#chainMove"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "GameNotFound"
+        },
+        {
+          "name": "ChainBroken"
+        },
+        {
+          "name": "ChainDisputed"
+        }
+      ]
+    },
+    "chainMove": {
+      "type": "object",
+      "required": [
+        "uri",
+        "cid",
+        "author",
+        "turn",
+        "board",
+        "cell",
+        "createdAt"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri"
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid"
+        },
+        "prev": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef"
+        },
+        "author": {
+          "type": "string",
+          "format": "did"
+        },
+        "turn": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 80
+        },
+        "board": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "cell": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    }
+  }
+}
