@@ -4,6 +4,7 @@
 secrets/
 
 # Go build output and spikes
+coverage.out
 /uttt-appview
 /uttt-indexer
 /uttt-spike
