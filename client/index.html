@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>uttt-on-atproto</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <h1><a href="/">ultimate tic-tac-toe</a></h1>
+    <p class="tagline">Your moves live in your repository. This page only reads them back.</p>
+    <div id="who" class="who"></div>
+  </header>
+
+  <main>
+    <div id="notice" class="notice" hidden></div>
+
+    <section id="signed-out" hidden>
+      <form id="sign-in">
+        <label for="handle">Your handle</label>
+        <input id="handle" name="handle" placeholder="you.bsky.social" autocomplete="username" required>
+        <button type="submit">Sign in</button>
+      </form>
+      <p class="hint">Signing in asks permission to write two record types in your repository and nothing else.</p>
+    </section>
+
+    <section id="lobby" hidden>
+      <form id="new-game">
+        <label for="opponent">Challenge a handle</label>
+        <input id="opponent" name="opponent" placeholder="them.bsky.social" required>
+        <button type="submit">Send challenge</button>
+      </form>
+      <ul id="games" class="games"></ul>
+    </section>
+
+    <section id="table" hidden>
+      <div id="status" class="status"></div>
+      <div id="board" class="board" aria-label="ultimate tic-tac-toe board"></div>
+      <div id="chain" class="chain"></div>
+    </section>
+  </main>
+
+  <footer>
+    <p>RULESET-1: a won or full sub-board is closed, and being sent to one is a free move.</p>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

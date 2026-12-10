@@ -1,0 +1,18 @@
+{
+  "name": "uttt-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=esm --minify --target=es2022 --outfile=dist/app.js && cp index.html styles.css dist/",
+    "check": "tsc --noEmit",
+    "watch": "esbuild src/main.ts --bundle --format=esm --target=es2022 --outfile=dist/app.js --watch"
+  },
+  "dependencies": {
+    "@atproto/api": "0.33.3",
+    "@atproto/oauth-client-browser": "0.5.22"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "^7.0.2"
+  }
+}
