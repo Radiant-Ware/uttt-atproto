@@ -1,0 +1,23 @@
+# secrets and local environment (credentials arrive as files, never in chat)
+.env
+*.env
+secrets/
+
+# Go build output and spikes
+/uttt-appview
+/uttt-indexer
+/uttt-spike
+*.test
+
+# TypeScript client
+client/node_modules/
+client/dist/
+
+# nix
+result
+result-*
+.direnv/
+
+# editor / OS noise
+.DS_Store
+*.swp
