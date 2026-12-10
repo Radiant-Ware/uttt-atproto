@@ -1,0 +1,25 @@
+# Postgres for uttt-atproto. The port is published to loopback only: the appview and
+# the indexer run on this machine, and nothing off it needs the database. If that ever
+# changes, this is the line to reconsider, along with pg_hba, TLS and sslmode (HOSTING-1
+# in docs/DECISIONS.md).
+services:
+  db:
+    image: postgres:17
+    container_name: uttt-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: uttt
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: uttt
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uttt -d uttt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    shm_size: 128mb
+volumes:
+  pgdata:
