@@ -230,8 +230,8 @@ pub fn legal(s: State) -> Vec<Pos> {
         if !s.allows(b) {
             continue;
         }
-        for c in 0..9 {
-            if s.sub[b][c] == Mark::Empty {
+        for (c, m) in s.sub[b].iter().enumerate() {
+            if *m == Mark::Empty {
                 out.push(Pos::new(b, c));
             }
         }
@@ -256,10 +256,10 @@ pub fn replay(moves: &[Pos]) -> Result<State, Error> {
 pub fn fingerprint(s: &State) -> String {
     let mut buf = Vec::with_capacity(128);
     buf.extend_from_slice(b"uttt.rules/v1");
-    for b in 0..9 {
+    for board in &s.sub {
         buf.push(b'|');
-        for c in 0..9 {
-            buf.push(s.sub[b][c].as_char() as u8);
+        for m in board {
+            buf.push(m.as_char() as u8);
         }
     }
     buf.push(b'|');

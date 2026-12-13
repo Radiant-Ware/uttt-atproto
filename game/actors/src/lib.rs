@@ -113,9 +113,9 @@ impl Event for Presence {
 
 fn cells_of(s: &rules::State) -> String {
     let mut out = String::with_capacity(81);
-    for b in 0..9 {
-        for c in 0..9 {
-            out.push(s.sub[b][c].as_char());
+    for board in &s.sub {
+        for m in board {
+            out.push(m.as_char());
         }
     }
     out

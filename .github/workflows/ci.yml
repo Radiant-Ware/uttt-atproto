@@ -73,7 +73,10 @@ jobs:
         working-directory: game
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned, not `stable`: clippy gains lints in every release, and 1.100.0 turned three
+      # `for c in 0..9` loops in rules/ into errors under `-D warnings` on a day nobody
+      # touched the crate. Bump this deliberately, with the lints fixed in the same commit.
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
