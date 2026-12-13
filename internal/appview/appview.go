@@ -97,7 +97,10 @@ type ClientMetadata struct {
 // Metadata is the client metadata for this deployment.
 func (s *Server) Metadata() ClientMetadata {
 	return ClientMetadata{
-		ClientID:                s.PublicURL + "/client-metadata.json",
+		// A fresh path, not a cache-busting query: the PDS caches client metadata by
+		// client_id, and an old copy keeps refusing a newly-requested scope. Moving the
+		// document is the only lever we have on that cache.
+		ClientID:                s.PublicURL + "/oauth/client-metadata.json",
 		ClientName:              "uttt-on-atproto",
 		ClientURI:               s.PublicURL + "/",
 		ApplicationType:         "web",
@@ -124,7 +127,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveConfig(w)
 	case r.URL.Path == "/api/rivet-token":
 		s.issueRivetToken(w, r)
-	case r.URL.Path == "/client-metadata.json":
+	case r.URL.Path == "/client-metadata.json", r.URL.Path == "/oauth/client-metadata.json":
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.Metadata())
 	case strings.HasPrefix(r.URL.Path, "/xrpc/"):

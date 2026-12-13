@@ -57,7 +57,7 @@ async function boot(): Promise<void> {
     me = didFromToken(config.devToken)
   } else {
     client = await BrowserOAuthClient.load({
-      clientId: `${api}/client-metadata.json`,
+      clientId: `${api}/oauth/client-metadata.json`,
       handleResolver: 'https://bsky.social',
     })
     const result = await client.init()

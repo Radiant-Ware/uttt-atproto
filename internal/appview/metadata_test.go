@@ -20,7 +20,7 @@ func TestClientMetadata(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); !strings.Contains(got, "json") {
 		t.Errorf("content type %q", got)
 	}
-	if body["client_id"] != "https://uttt.wickd.xyz/client-metadata.json" {
+	if body["client_id"] != "https://uttt.wickd.xyz/oauth/client-metadata.json" {
 		t.Fatalf("client_id %v must be the URL it is served at", body["client_id"])
 	}
 	scope := body["scope"].(string)
