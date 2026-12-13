@@ -26,8 +26,10 @@
             gcc
             pkg-config
             openssl
+            minio-client
             dnsutils
             openssl
+            minio-client
             jq
             curl
             git
