@@ -24,11 +24,13 @@ func TestClientMetadata(t *testing.T) {
 		t.Fatalf("client_id %v must be the URL it is served at", body["client_id"])
 	}
 	scope := body["scope"].(string)
-	for _, want := range []string{"atproto", "repo:net.radiantware.uttt.move?action=create",
-		"repo:net.radiantware.uttt.game?action=create"} {
+	for _, want := range []string{"atproto", "rpc:net.radiantware.uttt.match?aud=did:web:uttt.wickd.xyz%23uttt_game"} {
 		if !strings.Contains(scope, want) {
 			t.Errorf("scope %q lacks %q", scope, want)
 		}
+	}
+	if strings.Contains(scope, "repo:") {
+		t.Errorf("the client asks for repo writes it no longer makes: %q", scope)
 	}
 	if strings.Contains(scope, "repo:*") {
 		t.Error("a wildcard repo scope is present")

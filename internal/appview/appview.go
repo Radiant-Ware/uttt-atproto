@@ -32,9 +32,10 @@ type Source interface {
 	GamesForActor(ctx context.Context, did string, limit int) ([]game.Game, error)
 }
 
-// Scopes this client asks for: the minimum to write its own records, and the atproto
-// scope the profile requires. Never a wildcard repo scope.
-const Scopes = "atproto repo:net.radiantware.uttt.move?action=create repo:net.radiantware.uttt.game?action=create"
+// Scopes this client asks for. The game writes no records, so it needs no repo scope; what it
+// does need is the right to ask its PDS for a service token aimed at this service, which is the
+// `rpc` permission and nothing else. Without it the PDS answers 403 to getServiceAuth.
+const Scopes = "atproto rpc:net.radiantware.uttt.match?aud=did:web:uttt.wickd.xyz%23uttt_game"
 
 // Rivet is how the appview reaches the game runtime. The admin credential stays here; the
 // browser gets a short-lived token that can only create and reach actors in one namespace.

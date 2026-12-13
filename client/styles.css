@@ -96,3 +96,8 @@ button:disabled { opacity: .45; cursor: default; }
 
 .chain { margin-top: 1rem; font-size: .8rem; color: var(--muted); word-break: break-all; }
 footer { margin-top: 2rem; color: var(--muted); font-size: .8rem; }
+
+button.linkish {
+  background: none; border: 0; padding: 0; color: var(--accent);
+  font: inherit; text-decoration: underline; cursor: pointer;
+}

@@ -83,6 +83,15 @@ async function onSignIn(ev: Event): Promise<void> {
   }
 }
 
+async function signOut(): Promise<void> {
+  // Revoking picks up a new scope set on the next sign-in; a stale session keeps the old one.
+  try {
+    if (client && me) await client.revoke(me)
+  } finally {
+    location.reload()
+  }
+}
+
 async function startPlaying(): Promise<void> {
   if (!rivet || !me) return
   try {
@@ -144,7 +153,17 @@ async function play(board: number, cell: number): Promise<void> {
 }
 
 function render(): void {
-  el('who').textContent = me ? `signed in as ${me}` : ''
+  const who = el('who')
+  who.textContent = ''
+  if (me) {
+    who.append(document.createTextNode(`signed in as ${me} · `))
+    const out = document.createElement('button')
+    out.type = 'button'
+    out.className = 'linkish'
+    out.textContent = 'sign out'
+    out.addEventListener('click', () => void signOut())
+    who.append(out)
+  }
   el('signed-out').hidden = Boolean(me)
   el('lobby').hidden = !me || Boolean(snapshot)
   el('table').hidden = !snapshot
