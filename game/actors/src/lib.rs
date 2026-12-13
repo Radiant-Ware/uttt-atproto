@@ -143,6 +143,30 @@ pub struct StateChanged {
     pub turn: String,
     pub result: String,
     pub moves: usize,
+    /// Everything a client needs to redraw without asking again. Omitting the forced board
+    /// here left the other player believing every board was playable until their next move
+    /// was refused — the bug a play test found.
+    pub next_board: Option<u8>,
+    pub x_online: bool,
+    pub o_online: bool,
+}
+
+/// The event a change produces, from the same read as the snapshot so the two cannot disagree.
+fn state_event(inner: &Inner) -> StateChanged {
+    let (x_online, o_online) = presence(inner);
+    StateChanged {
+        cells: cells_of(&inner.game.state),
+        won: won_of(&inner.game.state),
+        turn: inner.game.state.turn.as_char().to_string(),
+        result: result_of(&inner.game.state.result),
+        moves: inner.game.moves.len(),
+        next_board: match inner.game.state.next {
+            rules::Next::Forced(b) if inner.game.state.is_open(b) => Some(b as u8),
+            _ => None,
+        },
+        x_online,
+        o_online,
+    }
 }
 
 impl Event for StateChanged {
@@ -397,16 +421,7 @@ impl Handler<MakeMove> for MatchActor {
 
         let (snapshot, event) = {
             let inner = self.inner.lock().unwrap();
-            (
-                snapshot_locked(&inner, &did),
-                StateChanged {
-                    cells: cells_of(&inner.game.state),
-                    won: won_of(&inner.game.state),
-                    turn: inner.game.state.turn.as_char().to_string(),
-                    result: result_of(&inner.game.state.result),
-                    moves: inner.game.moves.len(),
-                },
-            )
+            (snapshot_locked(&inner, &did), state_event(&inner))
         };
         ctx.emit(event)?;
         Ok(MoveResponse {
@@ -434,13 +449,7 @@ impl Handler<Resign> for MatchActor {
                 }
             }
             let snapshot = snapshot_locked(&inner, &did);
-            let event = StateChanged {
-                cells: cells_of(&inner.game.state),
-                won: won_of(&inner.game.state),
-                turn: inner.game.state.turn.as_char().to_string(),
-                result: result_of(&inner.game.state.result),
-                moves: inner.game.moves.len(),
-            };
+            let event = state_event(&inner);
             (
                 MoveResponse {
                     played: true,

@@ -178,7 +178,15 @@ async fn two_players_play_under_the_rules() -> Result<()> {
         .context("event channel closed")?;
     assert_eq!(event.moves, 1);
     assert_eq!(event.turn, "O");
-    eprintln!("O heard: moves={} turn={}", event.moves, event.turn);
+    assert_eq!(
+        event.next_board,
+        Some(4),
+        "the event must name the forced board (board 4 is index 4)"
+    );
+    eprintln!(
+        "O heard: moves={} turn={} next_board={:?}",
+        event.moves, event.turn, event.next_board
+    );
 
     let replied = oc.send(MakeMove { board: 4, cell: 0 }).await?;
     assert!(
