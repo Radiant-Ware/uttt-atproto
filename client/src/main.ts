@@ -1,31 +1,34 @@
-// The browser client. It is deliberately thin: this page renders what the appview
-// derived and writes moves into the signed-in account's own repository. It holds no game
-// state of its own, and it never asks the server to make a move on its behalf.
+// The browser client. Sign-in is atproto OAuth; the game itself is a Rivet Actor socket. Your
+// moves never touch a repository — the actor decides them and everyone connected sees them at
+// once. The repository side is now only receipts (see docs/PLAN-RIVET.md).
 import { Agent } from '@atproto/api'
 import { BrowserOAuthClient } from '@atproto/oauth-client-browser'
+import { createClient } from 'rivetkit/client'
 
-const RULES = 'RULESET-1'
-const NSID_GAME = 'net.radiantware.uttt.game'
-const NSID_MOVE = 'net.radiantware.uttt.move'
-const POLL_MS = 2000
-
-type Move = { board: number; cell: number }
-type GameView = {
-  uri: string; challenger: string; opponent: string; createdAt: string
-  status: 'open' | 'finished' | 'abandoned' | 'disputed'; moveCount: number
-  lastMoveAt?: string
+type Snapshot = {
+  x: string
+  o: string
+  you: string
+  cells: string
+  won: string
+  turn: string
+  result: string
+  moves: number
 }
-type StateView = {
-  cells: string; won: string; turn: 'X' | 'O'
-  next: { $type: string; any?: boolean; board?: number }
-  result: 'ongoing' | 'xWins' | 'oWins' | 'draw'
-}
-type ChainMove = { uri: string; cid: string; prev?: { uri: string; cid: string }; author: string
-  turn: number; board: number; cell: number; createdAt: string }
-type GetGame = { game: GameView; state: StateView; legal: Move[]; yourTurn?: boolean }
-type GetChain = { game: string; moves: ChainMove[] }
+type MoveResponse = { played: boolean; reason?: string | null; snapshot: Snapshot }
+type Matched = { match_id: string; role: string; x: string; o: string }
 
+declare global {
+  interface Window {
+    __UTTT__?: { rivetUrl?: string; rivetToken?: string; aud?: string; lxm?: string; devToken?: string }
+  }
+}
+
+const config = window.__UTTT__ ?? {}
 const api = location.origin
+const AUD = config.aud ?? 'did:web:uttt.wickd.xyz#uttt_game'
+const LXM = config.lxm ?? 'net.radiantware.uttt.match'
+
 const el = <T extends HTMLElement>(id: string): T => {
   const node = document.getElementById(id)
   if (!node) throw new Error(`missing #${id}`)
@@ -35,57 +38,37 @@ const el = <T extends HTMLElement>(id: string): T => {
 let client: BrowserOAuthClient
 let agent: Agent | null = null
 let me: string | null = null
-let current: GetGame | null = null
-let chain: ChainMove[] = []
-let pollTimer: number | undefined
-// A move is written to the repository immediately, but this page only learns about it when
-// the indexer has seen it. Until then the derived board still says it is your turn, and a
-// second click would write a second move citing the same predecessor — which is a fork, and
-// a fork is frozen. So one move is in flight at a time, and the board is read-only until the
-// index catches up.
-let inFlight: { turn: number; board: number; cell: number } | null = null
-// The move just written, drawn locally so the board responds immediately. It is replaced by
-// the server's version as soon as the index reports it, and it is only ever drawn over an
-// empty cell, so it cannot disagree with the truth for long.
-let pendingCell: { board: number; cell: number; mark: 'X' | 'O' } | null = null
+let token: string | null = null
+let rivet: any = null
+let queueConn: any = null
+let matchConn: any = null
+let matched: Matched | null = null
+let snapshot: Snapshot | null = null
+let notice: string | null = null
 
 async function boot(): Promise<void> {
-  client = await BrowserOAuthClient.load({
-    clientId: `${api}/client-metadata.json`,
-    handleResolver: 'https://bsky.social',
-  })
-  const result = await client.init()
-  if (result?.session) {
-    agent = new Agent(result.session)
-    me = result.session.did
+  if (config.rivetUrl) {
+    rivet = createClient({ endpoint: config.rivetUrl, token: config.rivetToken }) as any
+  }
+  if (config.devToken) {
+    // Local development only: the page is served from a dev server that injects a service
+    // token, so there is no OAuth round trip. The DID is read from the token for display;
+    // the actor still verifies the signature, so a forged one gets nowhere.
+    me = didFromToken(config.devToken)
+  } else {
+    client = await BrowserOAuthClient.load({
+      clientId: `${api}/client-metadata.json`,
+      handleResolver: 'https://bsky.social',
+    })
+    const result = await client.init()
+    if (result?.session) {
+      agent = new Agent(result.session)
+      me = result.session.did
+    }
   }
   el<HTMLFormElement>('sign-in').addEventListener('submit', onSignIn)
-  el<HTMLFormElement>('new-game').addEventListener('submit', onNewGame)
-  renderWho()
-  await route()
-}
-
-function renderWho(): void {
-  const who = el('who')
-  who.textContent = ''
-  if (!me) {
-    el('signed-out').hidden = false
-    el('lobby').hidden = true
-    el('table').hidden = true
-    return
-  }
-  const handle = document.createElement('span')
-  handle.textContent = `signed in as ${me}`
-  const out = document.createElement('a')
-  out.href = '#'
-  out.textContent = 'sign out'
-  out.onclick = async (ev) => {
-    ev.preventDefault()
-    if (me) await client.revoke(me)
-    location.href = '/'
-  }
-  who.append(handle, document.createTextNode(' · '), out)
-  el('signed-out').hidden = true
+  el('start').addEventListener('click', () => void startPlaying())
+  render()
 }
 
 async function onSignIn(ev: Event): Promise<void> {
@@ -93,153 +76,110 @@ async function onSignIn(ev: Event): Promise<void> {
   const handle = el<HTMLInputElement>('handle').value.trim()
   if (!handle) return
   try {
+    if (!client) throw new Error('sign-in is disabled in this build')
     await client.signIn(handle, { state: randomState() })
   } catch (err) {
-    showNotice(`Sign-in failed: ${String((err as Error).message ?? err)}`)
+    showNotice(`Sign-in failed: ${message(err)}`)
   }
 }
 
-function randomState(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
-}
-
-async function route(): Promise<void> {
-  const params = new URLSearchParams(location.search)
-  const game = params.get('game')
-  if (game) return showTable(game)
-  if (!me) return
-  el('lobby').hidden = false
-  await listGames()
-}
-
-async function listGames(): Promise<void> {
-  const list = el<HTMLUListElement>('games')
-  list.textContent = ''
-  if (!me) return
-  const res = await fetch(`${api}/xrpc/net.radiantware.uttt.listMyGames?actor=${encodeURIComponent(me)}`)
-  if (!res.ok) return
-  const body = (await res.json()) as { games: { game: GameView; yourTurn?: boolean }[] }
-  if (body.games.length === 0) {
-    const li = document.createElement('li')
-    li.className = 'meta'
-    li.textContent = 'No games yet. Challenge someone above.'
-    list.append(li)
+async function startPlaying(): Promise<void> {
+  if (!rivet || !me) return
+  try {
+    token = config.devToken ?? (await serviceToken())
+    if (!token) throw new Error('no service token')
+  } catch (err) {
+    showNotice(`Could not get a game token: ${message(err)}`)
     return
   }
-  for (const { game, yourTurn } of body.games) {
-    const li = document.createElement('li')
-    const a = document.createElement('a')
-    a.href = `?game=${encodeURIComponent(game.uri)}`
-    const left = document.createElement('span')
-    left.textContent = `${short(game.challenger)} vs ${short(game.opponent)}`
-    const right = document.createElement('span')
-    right.className = 'meta'
-    right.textContent = yourTurn ? 'your turn' : game.status
-    a.append(left, right)
-    li.append(a)
-    list.append(li)
-  }
+  queueConn = rivet.queue.getOrCreate(['queue', 'main'], { params: { token } }).connect()
+  queueConn.on('matched', (event: Matched) => {
+    matched = event
+    void openMatch(event)
+  })
+  await queueConn.action({ name: 'enqueue', args: [] })
+  el('waiting').hidden = false
 }
 
-async function onNewGame(ev: Event): Promise<void> {
-  ev.preventDefault()
-  if (!agent || !me) return
-  const handle = el<HTMLInputElement>('opponent').value.trim()
-  if (!handle) return
-  try {
-    const resolved = await fetch(
-      `https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(handle)}`,
-    )
-    if (!resolved.ok) throw new Error(`could not resolve ${handle}`)
-    const { did } = (await resolved.json()) as { did: string }
-    if (did === me) throw new Error('that is you')
-    const res = await agent.com.atproto.repo.createRecord({
-      repo: me,
-      collection: NSID_GAME,
-      record: { $type: NSID_GAME, opponent: did, createdAt: new Date().toISOString() },
+async function serviceToken(): Promise<string> {
+  if (!agent) throw new Error('not signed in')
+  const res = await agent.com.atproto.server.getServiceAuth({ aud: AUD, lxm: LXM })
+  return res.data.token
+}
+
+async function openMatch(event: Matched): Promise<void> {
+  if (!rivet || !token) return
+  el('waiting').hidden = true
+  matched = event
+  matchConn = rivet.match
+    .getOrCreate(['match', event.match_id], {
+      params: { token },
+      createWithInput: { x: event.x, o: event.o },
     })
-    location.href = `?game=${encodeURIComponent(res.data.uri)}`
+    .connect()
+  matchConn.on('state', (state: { cells: string; won: string; turn: string; result: string; moves: number }) => {
+    if (!snapshot) return
+    snapshot = { ...snapshot, ...state }
+    renderBoard()
+  })
+  const joined: Snapshot = await matchConn.action({ name: 'join', args: [] })
+  snapshot = joined
+  render()
+}
+
+async function play(board: number, cell: number): Promise<void> {
+  if (!matchConn || !snapshot || snapshot.result !== 'ongoing') return
+  if (snapshot.turn !== snapshot.you) return
+  el('board').classList.add('busy')
+  try {
+    const res: MoveResponse = await matchConn.action({ name: 'move', args: [{ board, cell }] })
+    snapshot = res.snapshot
+    if (!res.played) showNotice(res.reason ?? 'that move was refused')
   } catch (err) {
-    showNotice(`Could not create the game: ${String((err as Error).message ?? err)}`)
+    showNotice(`The move failed: ${message(err)}`)
+  } finally {
+    el('board').classList.remove('busy')
+    render()
   }
-}
-
-async function showTable(gameUri: string): Promise<void> {
-  el('table').hidden = false
-  el('lobby').hidden = true
-
-  const refresh = async (): Promise<boolean> => {
-    try {
-      const next = await fetchGame(gameUri)
-      chain = await fetchChain(gameUri)
-      const previous = current
-      current = next
-      if (previous && diverged(previous, next)) {
-        showNotice('The board changed while you were playing, so it was refreshed from the repositories.')
-      }
-      render()
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  // The game record lives in a repository, and this page can only show it once the indexer
-  // has seen it: usually a second, occasionally longer. Waiting quietly beats an error.
-  if (!(await refresh())) {
-    el('status').textContent = 'Waiting for the game to appear in the index…'
-    const deadline = Date.now() + 20000
-    while (!(await refresh()) && Date.now() < deadline) await sleep(700)
-    if (!current || current.game.uri !== gameUri) {
-      showNotice('The game is in your repository, but the index has not caught up yet. Reload in a moment.')
-      return
-    }
-  }
-  window.clearInterval(pollTimer)
-  pollTimer = window.setInterval(() => void refresh(), POLL_MS)
-}
-
-async function fetchGame(gameUri: string): Promise<GetGame> {
-  const viewer = me ? `&viewer=${encodeURIComponent(me)}` : ''
-  const res = await fetch(
-    `${api}/xrpc/net.radiantware.uttt.getGame?game=${encodeURIComponent(gameUri)}${viewer}`,
-  )
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
-    throw new Error(body.error ? `${body.error}: ${body.message ?? ''}` : `HTTP ${res.status}`)
-  }
-  return (await res.json()) as GetGame
-}
-
-function diverged(before: GetGame, after: GetGame): boolean {
-  return before.game.moveCount < after.game.moveCount || before.state.turn !== after.state.turn
 }
 
 function render(): void {
-  if (!current) return
-  const { game, state, legal } = current
+  el('who').textContent = me ? `signed in as ${me}` : ''
+  el('signed-out').hidden = Boolean(me)
+  el('lobby').hidden = !me || Boolean(snapshot)
+  el('table').hidden = !snapshot
+  el('start').hidden = !me || Boolean(snapshot)
+  if (snapshot) renderBoard()
+}
+
+function renderBoard(): void {
+  if (!snapshot) return
   const status = el('status')
   status.textContent = ''
-  const line = document.createElement('span')
-  if (inFlight) {
-    line.textContent = 'Your move is written. Waiting for the network to catch up…'
-  } else {
-    line.innerHTML = `<strong>${whoTurn(state, game)}</strong> to move · ${describe(state.result)} · ${game.moveCount} moves`
+  if (notice) {
+    const line = document.createElement('div')
+    line.className = 'notice'
+    line.textContent = notice
+    status.append(line)
   }
+  const line = document.createElement('span')
+  if (snapshot.result !== 'ongoing') {
+    line.textContent = describe(snapshot.result)
+  } else if (snapshot.turn === snapshot.you) {
+    line.innerHTML = '<strong>your move</strong>'
+  } else {
+    line.textContent = 'waiting for the other player'
+  }
+  line.append(document.createTextNode(` · ${snapshot.moves} moves · you are ${snapshot.you}`))
   status.append(line)
 
-  const playable = new Set(legal.map((m) => `${m.board}:${m.cell}`))
-  const forced = state.next.board
   const board = el('board')
   board.textContent = ''
+  const mine = snapshot.turn === snapshot.you && snapshot.result === 'ongoing'
   for (let b = 0; b < 9; b++) {
     const sub = document.createElement('div')
     sub.className = 'sub'
-    if (game.status === 'open' && (forced === undefined || forced === b) && playable.size > 0) {
-      sub.classList.add('active')
-    }
-    const winner = state.won[b]
+    const winner = snapshot.won[b]
     if (winner && winner !== '.') {
       sub.classList.add('won')
       sub.dataset.winner = winner
@@ -248,16 +188,12 @@ function render(): void {
       const cell = document.createElement('button')
       cell.type = 'button'
       cell.className = 'cell'
-      const mark = state.cells[b * 9 + c]
+      const mark = snapshot.cells[b * 9 + c]
       if (mark === 'X' || mark === 'O') {
         cell.classList.add(mark)
         cell.textContent = mark
-      } else if (pendingCell && pendingCell.board === b && pendingCell.cell === c) {
-        cell.classList.add(pendingCell.mark, 'pending')
-        cell.textContent = pendingCell.mark
       }
-      if (playable.has(`${b}:${c}`) && agent && !inFlight) {
-        cell.classList.add('playable')
+      if (mine) {
         cell.addEventListener('click', () => void play(b, c))
       } else {
         cell.disabled = true
@@ -266,128 +202,50 @@ function render(): void {
     }
     board.append(sub)
   }
-
-  const chainEl = el('chain')
-  const head = chain.at(-1)
-  chainEl.textContent = head
-    ? `chain head ${head.cid} (turn ${head.turn}), ${chain.length} links`
-    : 'no moves yet'
-  if (!agent) {
-    const signIn = document.createElement('a')
-    signIn.href = '/'
-    signIn.textContent = 'Sign in to play.'
-    chainEl.append(document.createTextNode(' · '), signIn)
-  }
 }
 
-async function play(board: number, cell: number): Promise<void> {
-  if (!agent || !me || !current || inFlight) return
-  const head = chain.at(-1)
-  const turn = chain.length
-  const createdAt = new Date().toISOString()
-  inFlight = { turn, board, cell }
-  pendingCell = { board, cell, mark: current.state.turn }
-  render() // lock the board before the first await, so a second click cannot slip in
+function describe(result: string): string {
+  if (result === 'xWins') return 'X wins'
+  if (result === 'oWins') return 'O wins'
+  if (result === 'draw') return 'draw'
+  return 'in play'
+}
 
+function showNotice(text: string): void {
+  notice = text
+  renderBoard()
+  window.setTimeout(() => {
+    notice = null
+    renderBoard()
+  }, 8000)
+}
+
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+function didFromToken(token: string): string | null {
   try {
-    const res = await agent.com.atproto.repo.createRecord({
-      repo: me,
-      collection: NSID_MOVE,
-      record: {
-        $type: NSID_MOVE,
-        game: current.game.uri,
-        turn,
-        board,
-        cell,
-        ...(head ? { prev: { uri: head.uri, cid: head.cid } } : {}),
-        createdAt,
-      },
-    })
-    chain = [
-      ...chain,
-      {
-        uri: res.data.uri,
-        cid: res.data.cid,
-        ...(head ? { prev: { uri: head.uri, cid: head.cid } } : {}),
-        author: me,
-        turn,
-        board,
-        cell,
-        createdAt,
-      },
-    ]
-    await waitForIndex(turn + 1)
-  } catch (err) {
-    showNotice(`The move was not written: ${String((err as Error).message ?? err)}`)
-  } finally {
-    inFlight = null
-    // Keep drawing the move until the server agrees it exists; once it does, the derived
-    // board owns that cell.
-    if (current && current.state.cells[board * 9 + cell] !== '.') pendingCell = null
-    render()
+    const payload = token.split('.')[1] ?? ''
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
+    return (JSON.parse(json) as { iss?: string }).iss ?? null
+  } catch {
+    return null
   }
 }
 
-// waitForIndex polls until the derived board has at least `moves` moves, which is how this
-// page learns that the indexer has caught up with what was just written.
-async function waitForIndex(moves: number): Promise<void> {
-  const deadline = Date.now() + 20000
-  while (Date.now() < deadline) {
-    try {
-      const next = await fetchGame(current?.game.uri ?? "")
-      if (next.game.moveCount >= moves) {
-        current = next
-        chain = await fetchChain(next.game.uri)
-        return
-      }
-    } catch {
-      // not indexed yet: keep waiting rather than reporting an error
-    }
-    await sleep(600)
-  }
-  showNotice('Your move is in your repository, but the index has not caught up yet. It will appear here shortly.')
-}
-
-async function fetchChain(gameUri: string): Promise<ChainMove[]> {
-  const res = await fetch(`${api}/xrpc/net.radiantware.uttt.getChain?game=${encodeURIComponent(gameUri)}`)
-  return res.ok ? ((await res.json()) as GetChain).moves : []
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
-}
-
-function whoTurn(state: StateView, game: GameView): string {
-  if (state.result !== 'ongoing') return 'nobody'
-  const player = state.turn === 'X' ? game.challenger : game.opponent
-  return short(player) + (me && player === me ? ' (you)' : '')
-}
-
-function describe(result: StateView['result']): string {
-  switch (result) {
-    case 'xWins': return 'X wins'
-    case 'oWins': return 'O wins'
-    case 'draw': return 'draw'
-    default: return 'in play'
-  }
-}
-
-function short(did: string): string {
-  return did.length > 16 ? `${did.slice(0, 8)}…${did.slice(-4)}` : did
-}
-
-function showNotice(message: string): void {
-  const notice = el('notice')
-  notice.textContent = message
-  notice.hidden = false
-  window.setTimeout(() => { notice.hidden = true }, 8000)
+function randomState(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 boot().catch((err: unknown) => {
-  // The page must never fail silently: a client that cannot start has to say so where the
-  // user can see it, not in a console nobody opens.
-  showNotice(`Could not start: ${String((err as Error).message ?? err)}`)
+  const box = document.getElementById('notice')
+  if (box) {
+    box.hidden = false
+    box.textContent = `Could not start: ${message(err)}`
+  }
   console.error(err)
 })
 
-console.info(`uttt client loaded (${RULES})`)
+console.info('uttt client (rivet) loaded')

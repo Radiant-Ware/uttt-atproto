@@ -9,7 +9,7 @@
 <body>
   <header>
     <h1><a href="/">ultimate tic-tac-toe</a></h1>
-    <p class="tagline">Your moves live in your repository. This page only reads them back.</p>
+    <p class="tagline">Sign in with your atproto account. The game is decided by a server; your identity is your DID.</p>
     <div id="who" class="who"></div>
   </header>
 
@@ -22,22 +22,18 @@
         <input id="handle" name="handle" placeholder="you.bsky.social" autocomplete="username" required>
         <button type="submit">Sign in</button>
       </form>
-      <p class="hint">Signing in asks permission to write two record types in your repository and nothing else.</p>
+      <p class="hint">Signing in asks for your atproto identity and nothing else: no repository writes.</p>
     </section>
 
     <section id="lobby" hidden>
-      <form id="new-game">
-        <label for="opponent">Challenge a handle</label>
-        <input id="opponent" name="opponent" placeholder="them.bsky.social" required>
-        <button type="submit">Send challenge</button>
-      </form>
-      <ul id="games" class="games"></ul>
+      <button id="start" type="button">Find a game</button>
+      <p id="waiting" class="hint" hidden>Waiting for an opponent…</p>
+      <p class="hint">You will be paired with the next player who asks.</p>
     </section>
 
     <section id="table" hidden>
       <div id="status" class="status"></div>
       <div id="board" class="board" aria-label="ultimate tic-tac-toe board"></div>
-      <div id="chain" class="chain"></div>
     </section>
   </main>
 
