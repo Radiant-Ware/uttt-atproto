@@ -47,9 +47,9 @@ let snapshot: Snapshot | null = null
 let notice: string | null = null
 
 async function boot(): Promise<void> {
-  if (config.rivetUrl) {
-    rivet = createClient({ endpoint: config.rivetUrl, token: config.rivetToken }) as any
-  }
+  // The engine client is created when a game starts: it needs a token that is minted per
+  // session by the appview, which the page cannot have at boot.
+
   if (config.devToken) {
     // Local development only: the page is served from a dev server that injects a service
     // token, so there is no OAuth round trip. The DID is read from the token for display;
@@ -67,7 +67,9 @@ async function boot(): Promise<void> {
     }
   }
   el<HTMLFormElement>('sign-in').addEventListener('submit', onSignIn)
-  el('start').addEventListener('click', () => void startPlaying())
+  el('start').addEventListener('click', () => {
+    startPlaying().catch((err: unknown) => showNotice(`Could not start a game: ${message(err)}`))
+  })
   render()
 }
 
@@ -93,21 +95,45 @@ async function signOut(): Promise<void> {
 }
 
 async function startPlaying(): Promise<void> {
-  if (!rivet || !me) return
-  try {
-    token = config.devToken ?? (await serviceToken())
-    if (!token) throw new Error('no service token')
-  } catch (err) {
-    showNotice(`Could not get a game token: ${message(err)}`)
+  if (!me) {
+    showNotice('Sign in first.')
     return
   }
-  queueConn = rivet.queue.getOrCreate(['queue', 'main'], { params: { token } }).connect()
-  queueConn.on('matched', (event: Matched) => {
-    matched = event
-    void openMatch(event)
-  })
-  await queueConn.action({ name: 'enqueue', args: [] })
-  el('waiting').hidden = false
+  el('start').setAttribute('disabled', 'true')
+  try {
+    token = config.devToken ?? (await serviceToken())
+    if (!token) throw new Error('the PDS issued no service token')
+    await ensureRivetClient()
+    queueConn = (rivet as any).queue.getOrCreate(['queue', 'main'], { params: { token } }).connect()
+    queueConn.on('matched', (event: Matched) => {
+      matched = event
+      openMatch(event).catch((err: unknown) => showNotice(`Could not open the match: ${message(err)}`))
+    })
+    const queued = await queueConn.action({ name: 'enqueue', args: [] })
+    if (queued?.waiting) el('waiting').hidden = false
+  } catch (err) {
+    showNotice(`Could not start a game: ${message(err)}`)
+  } finally {
+    el('start').removeAttribute('disabled')
+  }
+}
+
+/// The engine client carries a short-lived token minted by the appview, so it is created when
+/// a game starts rather than at boot. Without this the browser has no token at all, and every
+/// call fails quietly.
+async function ensureRivetClient(): Promise<void> {
+  if (rivet) return
+  if (!config.rivetUrl) throw new Error('this deployment has no game runtime configured')
+  let engineToken = config.rivetToken
+  if (!engineToken) {
+    const res = await fetch('/api/rivet-token', { method: 'POST' })
+    const body = (await res.json().catch(() => ({}))) as { token?: string; message?: string }
+    if (!res.ok || !body.token) {
+      throw new Error(body.message ?? `the appview refused a game token (HTTP ${res.status})`)
+    }
+    engineToken = body.token
+  }
+  rivet = createClient({ endpoint: config.rivetUrl, token: engineToken }) as any
 }
 
 async function serviceToken(): Promise<string> {

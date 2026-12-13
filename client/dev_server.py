@@ -1,6 +1,6 @@
 """Dev-only static server for the client: serves client/dist and injects the engine URL,
 token and a service JWT for the browser player. Never used in production."""
-import http.server, functools, json, os, sys, urllib.parse
+import http.server, functools, json, os, sys, urllib.parse, urllib.request, urllib.error
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist")
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
@@ -25,6 +25,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(body)
             return
         super().do_GET()
+
+    def do_POST(self):
+        # Forward token minting to the deployed appview, so a local page exercises the same
+        # path production does (only the identity is faked, via devToken).
+        if self.path.split("?")[0] == "/api/rivet-token":
+            upstream = "https://uttt.wickd.xyz/api/rivet-token"
+            req = urllib.request.Request(upstream, data=b"", method="POST",
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    body, status = r.read(), r.status
+            except urllib.error.HTTPError as e:
+                body, status = e.read(), e.code
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_error(404)
 
     def log_message(self, *args):
         pass
