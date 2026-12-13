@@ -12,7 +12,10 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
-use uttt_actors::{Join, MakeMove, MatchActor, MoveResponse, Resign, StateChanged, registry};
+use uttt_actors::{
+    Enqueue, Join, MakeMove, MatchActor, Matched, MoveResponse, QueueActor, Resign, StateChanged,
+    registry,
+};
 
 fn creds() -> Result<HashMap<String, String>> {
     let path = std::env::var("UTTT_CREDS").unwrap_or_else(|_| {
@@ -245,6 +248,104 @@ async fn a_connection_without_a_token_is_refused() -> Result<()> {
         Ok(Err(error)) => eprintln!("refused connection: {error}"),
         Ok(Ok(snapshot)) => panic!("a connection without a token was accepted: {snapshot:?}"),
     }
+
+    handle.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn matchmaking_pairs_two_players_and_hands_off_a_match() -> Result<()> {
+    if std::env::var("UTTT_E2E").is_err() {
+        eprintln!("skipping: set UTTT_E2E=1");
+        return Ok(());
+    }
+    let creds = creds()?;
+    let (x_token, x_did) = service_token(&creds, "THING_X").await?;
+    let (o_token, o_did) = service_token(&creds, "THING_O").await?;
+
+    let handle = test::setup(registry()).await?;
+    let queue_key = match_key();
+    let opts = |token: &str| GetOrCreateOptions {
+        params: Some(json!({"token": token})),
+        ..Default::default()
+    };
+    let qx =
+        handle.actor_with_options::<QueueActor>("queue", ["queue", &queue_key], opts(&x_token));
+    let qo =
+        handle.actor_with_options::<QueueActor>("queue", ["queue", &queue_key], opts(&o_token));
+    let xq = qx.connect();
+    let oq = qo.connect();
+
+    // The player who is already waiting must be told, by event, when a partner arrives.
+    let (tx, mut rx) = mpsc::channel::<Matched>(4);
+    xq.on::<Matched>(move |event| {
+        let _ = tx.try_send(event);
+    })
+    .await;
+
+    let first = xq.send(Enqueue).await?;
+    assert!(first.waiting, "the first player should wait: {first:?}");
+    assert!(first.match_id.is_none());
+
+    let second = oq.send(Enqueue).await?;
+    assert!(
+        !second.waiting,
+        "the second player should be matched: {second:?}"
+    );
+    let match_id = second.match_id.clone().expect("match id");
+    eprintln!(
+        "matched: {} as {}",
+        match_id,
+        second.role.clone().unwrap_or_else(|| "?".into())
+    );
+
+    let event = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .context("the waiting player was never told")?
+        .context("event channel closed")?;
+    assert_eq!(event.match_id, match_id);
+    assert_eq!(event.role, "X", "the waiting player is X by DID order");
+    assert_eq!(
+        second.role.as_deref(),
+        Some("O"),
+        "the arriving player is O"
+    );
+    eprintln!("waiting player heard: {} as {}", event.match_id, event.role);
+
+    // Both players now ask for the match, each supplying the pair as create input. Whoever
+    // arrives first defines it; the other one just gets it, so this is race-free.
+    let match_opts = |token: &str| GetOrCreateOptions {
+        params: Some(json!({"token": token})),
+        create_with_input: Some(json!({"x": event.x.clone(), "o": event.o.clone()})),
+        ..Default::default()
+    };
+    let matched_x = handle.actor_with_options::<MatchActor>(
+        "match",
+        ["match", &match_id],
+        match_opts(&x_token),
+    );
+    let matched_o = handle.actor_with_options::<MatchActor>(
+        "match",
+        ["match", &match_id],
+        match_opts(&o_token),
+    );
+    let mx = matched_x.connect();
+    let mo = matched_o.connect();
+    let xv = mx.send(Join).await?;
+    let ov = mo.send(Join).await?;
+    assert_eq!(xv.you, "X");
+    assert_eq!(ov.you, "O");
+    assert_eq!(xv.x, x_did);
+    assert_eq!(xv.o, o_did);
+
+    let opened = mx.send(MakeMove { board: 4, cell: 4 }).await?;
+    assert!(
+        opened.played,
+        "X could not open in the matched game: {:?}",
+        opened.reason
+    );
+    assert_eq!(opened.snapshot.moves, 1);
+    assert_eq!(opened.snapshot.turn, "O");
 
     handle.shutdown().await;
     Ok(())

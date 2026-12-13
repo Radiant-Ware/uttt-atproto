@@ -4,6 +4,8 @@
 //! database before broadcasting it, and hands out DIDs instead of session tokens — the
 //! caller's identity comes from a verified atproto service JWT, checked on connect.
 
+pub mod auth;
+pub mod queue;
 pub mod state;
 
 use std::collections::HashMap;
@@ -17,6 +19,8 @@ use uttt_atproto_auth::{Multikey, signing_key_from_did_doc, verify_service_jwt};
 use uttt_rules as rules;
 
 use crate::state::Match as MatchState;
+
+pub use crate::queue::{Enqueue, Leave, Matched, QueueActor};
 
 /// Create input: the two DIDs. Known before the first connection, so the actor can refuse
 /// anyone who is not in the match.
@@ -395,5 +399,6 @@ impl Handler<Resign> for MatchActor {
 pub fn registry() -> Registry {
     let mut registry = Registry::new();
     registry.register_actor::<MatchActor>("match");
+    registry.register_actor::<QueueActor>("queue");
     registry
 }
