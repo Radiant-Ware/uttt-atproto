@@ -138,8 +138,23 @@ async function ensureRivetClient(): Promise<void> {
 
 async function serviceToken(): Promise<string> {
   if (!agent) throw new Error('not signed in')
-  const res = await agent.com.atproto.server.getServiceAuth({ aud: AUD, lxm: LXM })
-  return res.data.token
+  try {
+    const res = await agent.com.atproto.server.getServiceAuth({ aud: AUD, lxm: LXM })
+    return res.data.token
+  } catch (err) {
+    // A 401 here usually means the stored access token expired between page loads. Restoring
+    // the session refreshes it; retry once before asking the player to sign in again.
+    const status = (err as { status?: number }).status
+    if (status !== 401) throw err
+    const restored = await client.init()
+    if (!restored?.session) {
+      throw new Error('your session expired — sign out and sign in again')
+    }
+    agent = new Agent(restored.session)
+    me = restored.session.did
+    const res = await agent.com.atproto.server.getServiceAuth({ aud: AUD, lxm: LXM })
+    return res.data.token
+  }
 }
 
 async function openMatch(event: Matched): Promise<void> {
