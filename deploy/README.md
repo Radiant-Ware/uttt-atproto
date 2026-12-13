@@ -38,10 +38,42 @@ Forward-only and idempotent, applied through the container:
 ssh wicked@… 'cd ~/uttt && docker compose exec -T db psql -U uttt -d uttt -f - < 0002_move_created_at.sql'
 ```
 
+## The game runtime
+
+`rivet-engine` runs the Rivet control plane on `127.0.0.1:6420`, behind Caddy at
+`rivet.wickd.xyz`; `uttt-node` is the same image with the `appview-actors` entrypoint and dials
+out to it. Two things are easy to miss and cost a deployment each:
+
+- `deploy/rivet/config.json` must be mounted and passed as `--config`: a single instance has to
+  name itself the leader datacenter, or storage commands have nowhere to route.
+- the storage environment in `compose.yml` (`STORAGE__BALANCING__ENABLED=false`,
+  `AUTO_PROVISION_PARTITIONS=1`, shard bounds) is what makes a one-instance depot take ownership
+  of its tablet. Without it every command answers `routing_unavailable`, which looks like a
+  storage-backend fault and is not.
+
+The node pool must exist before the node connects:
+
+```sh
+curl -X PUT http://127.0.0.1:6420/pools/default?namespace=default \
+  -H "Authorization: Bearer $RIVET_ADMIN_TOKEN" -H 'Content-Type: application/json' -d '{}'
+```
+
+Objects live on a local volume (`rivet_objects`). The bunny S3 backend is configured in `.env`
+and ready to switch on: exchange `FILE_SYSTEM__PATH` for the `S3__*` variables when its behaviour
+is understood.
+
 ## Health
 
 ```sh
 curl -s https://uttt.wickd.xyz/healthz
 curl -s https://uttt.wickd.xyz/client-metadata.json | jq .client_id
 curl -s https://uttt.wickd.xyz/xrpc/net.radiantware.uttt.listMyGames?actor=did:plc:…
+```
+
+## Game runtime health
+
+```sh
+curl -s https://rivet.wickd.xyz/health
+curl -s -X PUT http://127.0.0.1:6420/pools/default/nodes?namespace=default -H "Authorization: Bearer $RIVET_ADMIN_TOKEN"
+curl -s -X POST https://uttt.wickd.xyz/api/rivet-token | jq '.token | length > 0'
 ```
