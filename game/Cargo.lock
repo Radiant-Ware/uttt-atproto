@@ -81,6 +81,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "aws-lc-rs"
+version = "1.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+dependencies = [
+ "aws-lc-sys",
+ "zeroize",
+]
+
+[[package]]
+name = "aws-lc-sys"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+dependencies = [
+ "cc",
+ "cmake",
+ "dunce",
+ "pkg-config",
+]
+
+[[package]]
 name = "axum"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -250,6 +272,9 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "cc"
@@ -258,6 +283,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex",
 ]
 
@@ -332,6 +359,15 @@ checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
 dependencies = [
  "ciborium-io",
  "half 2.7.1",
+]
+
+[[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
@@ -456,6 +492,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "ecdsa"
@@ -1118,6 +1160,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jobserver"
+version = "0.1.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1153,6 +1205,12 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "linux-raw-sys"
+version = "0.4.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
 
 [[package]]
 name = "litemap"
@@ -1532,6 +1590,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkg-config"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1578,6 +1642,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "procfs"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc5b72d8145275d844d4b5f6d4e1eef00c8cd889edb6035c21675d1bb1f45c9f"
+dependencies = [
+ "bitflags",
+ "hex",
+ "procfs-core",
+ "rustix",
+]
+
+[[package]]
+name = "procfs-core"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "239df02d8349b06fc07398a3a1697b06418223b1c7725085e801e7c0fc6a12ec"
+dependencies = [
+ "bitflags",
+ "hex",
+]
+
+[[package]]
 name = "prometheus"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1586,8 +1672,10 @@ dependencies = [
  "cfg-if",
  "fnv",
  "lazy_static",
+ "libc",
  "memchr",
  "parking_lot",
+ "procfs",
  "protobuf",
  "thiserror 2.0.21",
 ]
@@ -1902,30 +1990,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "rivet-depot-client-types"
-version = "2.3.36"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7a32ea3f0ed3100ef10ea022412894988b0fcd15f74c4d17cdeb6d6ace4f701"
-
-[[package]]
 name = "rivet-envoy-client"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "686cf7a2677c42a6860768d96b905dc549a3faa5d95d10e6e8009a8545fb9f02"
+checksum = "a77949b766aad9276b57050b202a1397edd9fb34c4763b33ac3e68bdb75e8bb0"
 dependencies = [
  "anyhow",
  "futures-util",
  "getrandom 0.2.17",
  "hex",
+ "lazy_static",
  "parking_lot",
  "rand 0.8.8",
  "rivet-envoy-protocol",
+ "rivet-error",
  "rivet-metrics",
- "rivet-util-serde",
  "rustls",
- "scc",
- "serde",
- "serde_bare",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
@@ -1938,9 +2018,9 @@ dependencies = [
 
 [[package]]
 name = "rivet-envoy-protocol"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eaaba949d939532fa7d813efedc03c34997ebc3b6bd5023845799bc8ce667ce"
+checksum = "9fcfb3c3fbcb8e0ff1864f47876ed02e9d1b9b303155b76824c4b8bd8f0816c0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1951,13 +2031,14 @@ dependencies = [
  "utoipa",
  "vbare",
  "vbare-compiler",
+ "vbare-gen",
 ]
 
 [[package]]
 name = "rivet-error"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dec179deaf48aa8848ab55691317a555bbb313a2c61d86e74f716799dd2435e5"
+checksum = "d527b298bf260a5161314b3faa95c3983e39c486f507229d5b0666c94b817044"
 dependencies = [
  "anyhow",
  "indoc",
@@ -1968,11 +2049,10 @@ dependencies = [
 
 [[package]]
 name = "rivet-error-macros"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a27554cb725d38850a7fd94e4b089d27081a0ff1b54b50f96202ebb7c8a53931"
+checksum = "362a5282be87d089a9c8258526b4c235bf50a95aab27f39f290c6c2764071005"
 dependencies = [
- "indoc",
  "proc-macro2",
  "quote",
  "serde_json",
@@ -1981,31 +2061,30 @@ dependencies = [
 
 [[package]]
 name = "rivet-metrics"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "868a7b29f98a234dd9bfc45edb72dd0764fb22a60117cc57e753164c4846a483"
+checksum = "fef80d85b77d0e75d821710e0cc1d59929f0c708904948c507a12e9c3646685a"
 dependencies = [
  "lazy_static",
+ "parking_lot",
  "prometheus",
 ]
 
 [[package]]
-name = "rivet-util-serde"
-version = "2.3.36"
+name = "rivet-sqlite-types"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c712812ebee8aa235ba898e3920bc5422a9520fda3fec8a2ff11a6fe38b032ea"
+checksum = "3bc5e23fc48c184a5a874c2b88f31d9d7849f5366d22dc0ea13e372d91774b70"
 dependencies = [
- "indexmap 2.15.0",
+ "bytes",
  "serde",
- "serde_json",
- "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "rivetkit"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed7ed812b2682ad7800998038515f37955cd4283b77df7d1e0a2c720a9ef36cd"
+checksum = "602f94081f912dbd2a4349b577e9660ed716694bb97d6f1fc6e51c664cae1092"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2028,9 +2107,9 @@ dependencies = [
 
 [[package]]
 name = "rivetkit-actor-persist"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea2738e5a6dda6ec83f43e1e2a3227869d13c8c4a0f45bd7b4d4204d6eb770dd"
+checksum = "0f374873977d4f0a194a81c549f0c9025580a45407aa59e5b3114ab26bdeb13d"
 dependencies = [
  "anyhow",
  "serde",
@@ -2042,9 +2121,9 @@ dependencies = [
 
 [[package]]
 name = "rivetkit-client"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa9083f7fac596fbdaa7978c1ade13f09b7dd3ab07502cfb277d9e1fa3d27a57"
+checksum = "2b7a5c8c106a59ab2071332b72239d91896b6fac0be84f7fb906e37c2faaa21f"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2056,6 +2135,9 @@ dependencies = [
  "parking_lot",
  "reqwest",
  "rivetkit-client-protocol",
+ "rivetkit-shared-types",
+ "rustls",
+ "rustls-native-certs",
  "scc",
  "serde",
  "serde_bare",
@@ -2068,17 +2150,17 @@ dependencies = [
  "tungstenite",
  "urlencoding",
  "vbare",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
 name = "rivetkit-client-protocol"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd9e00d525dfa7703676bf0e611e717663c66c73fa78b06a12e000ef806d91e0"
+checksum = "42cd18c2970e9a4af3dde2ed05b966c1c25f81f4e9ce3946a796288f83a95ab7"
 dependencies = [
  "anyhow",
  "serde",
- "serde_bare",
  "serde_bytes",
  "vbare",
  "vbare-compiler",
@@ -2086,9 +2168,9 @@ dependencies = [
 
 [[package]]
 name = "rivetkit-core"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72fb104b3bbe633014397c914ac746186043af8f5f6ce2f6b5e86cc3b9fcb1a7"
+checksum = "cdc72871222e94bfe0de1c6f8f693b316c0965f45b584bb2bc69ea49043d8614"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2098,6 +2180,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "ciborium",
+ "ciborium-ll",
  "croner",
  "fs_extra",
  "futures",
@@ -2106,6 +2189,7 @@ dependencies = [
  "http-body-util",
  "include_dir",
  "js-sys",
+ "lazy_static",
  "nix",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -2113,10 +2197,10 @@ dependencies = [
  "parking_lot",
  "rand 0.8.8",
  "reqwest",
- "rivet-depot-client-types",
  "rivet-envoy-client",
  "rivet-error",
  "rivet-metrics",
+ "rivet-sqlite-types",
  "rivetkit-actor-persist",
  "rivetkit-client-protocol",
  "rivetkit-engine-process",
@@ -2146,9 +2230,9 @@ dependencies = [
 
 [[package]]
 name = "rivetkit-engine-process"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bcc88606be93b82b9aa94d24e45bbf04d8019cb8db20a19827bbdc5aad72ab3"
+checksum = "cc431b669cbd2f8bc4ac789f4d31b44f21cf557a2a2fdd912ba4ef0fa4955b2d"
 dependencies = [
  "anyhow",
  "libc",
@@ -2164,13 +2248,12 @@ dependencies = [
 
 [[package]]
 name = "rivetkit-inspector-protocol"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1766524b196733ad05c7e7c112db5d6a4323664dc4e11903eccb5612e5d571a"
+checksum = "2d2de673214638795a7ec8004ae5a6268d6220ef55dd5324a5e6666f958a7aec"
 dependencies = [
  "anyhow",
  "serde",
- "serde_bare",
  "serde_bytes",
  "vbare",
  "vbare-compiler",
@@ -2178,12 +2261,13 @@ dependencies = [
 
 [[package]]
 name = "rivetkit-shared-types"
-version = "2.3.36"
+version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e282cf1dfc71cda0c5412c1bc6904600595dcff2342978fe11b0185e9d64ec11"
+checksum = "8e49531b1298c86f09e3c1cacab7d89bb10cf03c8baec3d17c252661c751550b"
 dependencies = [
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -2193,11 +2277,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
+name = "rustix"
+version = "0.38.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdb5bc1ae2baa591800df16c9ca78619bf65c0488b41b96ccec5d11220d8c154"
+dependencies = [
+ "bitflags",
+ "errno",
+ "libc",
+ "linux-raw-sys",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "rustls"
 version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
+ "aws-lc-rs",
  "log",
  "once_cell",
  "ring",
@@ -2235,6 +2333,7 @@ version = "0.103.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
 dependencies = [
+ "aws-lc-rs",
  "ring",
  "rustls-pki-types",
  "untrusted",
@@ -3070,9 +3169,15 @@ name = "uttt-actors"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "reqwest",
  "rivetkit",
  "serde",
+ "serde_json",
  "tokio",
+ "uttt-atproto-auth",
+ "uttt-rules",
 ]
 
 [[package]]
@@ -3118,20 +3223,21 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vbare"
-version = "0.0.5"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4da8f87c236f82b06387d70dbdd9dad164b8bdf2cc839b0d07378c8cfd2de701"
+checksum = "87364915bb604e9dab8d05a0b319135f355674a37bc5fd0a54aaffb2d83c093d"
 dependencies = [
  "anyhow",
+ "bytes",
+ "serde",
 ]
 
 [[package]]
 name = "vbare-compiler"
-version = "0.0.5"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18428cb434c3f2e49ae908b9ee963741320d859c0ddd4e24f8a724f2daea3244"
+checksum = "5c73f2fcd845e47a954dca95645925d64f9bfb7455febdb4c00edd0cc511dbc2"
 dependencies = [
- "indoc",
  "prettyplease",
  "syn 2.0.119",
  "vbare-gen",
@@ -3139,16 +3245,15 @@ dependencies = [
 
 [[package]]
 name = "vbare-gen"
-version = "0.0.5"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1cfbe99d7877d9a4baeade691b87dc22cef572c158f0f1ca3382ebbfb1ab48e"
+checksum = "43a93a1d4c831d6b0d43075e11079de97b18f945e35d2953d2d5d340a68d2624"
 dependencies = [
  "heck",
  "pest",
  "pest_derive",
  "proc-macro2",
  "quote",
- "serde",
  "syn 2.0.119",
 ]
 

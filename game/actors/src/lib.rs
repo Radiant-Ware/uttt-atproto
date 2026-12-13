@@ -1,0 +1,399 @@
+//! The `match` actor: one actor per game, keyed by match id.
+//!
+//! It owns the position, decides who may move, writes each accepted move to its own SQLite
+//! database before broadcasting it, and hands out DIDs instead of session tokens — the
+//! caller's identity comes from a verified atproto service JWT, checked on connect.
+
+pub mod state;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use anyhow::{Result, anyhow, bail};
+use rivetkit::BindParam;
+use rivetkit::prelude::*;
+use serde::{Deserialize, Serialize};
+use uttt_atproto_auth::{Multikey, signing_key_from_did_doc, verify_service_jwt};
+use uttt_rules as rules;
+
+use crate::state::Match as MatchState;
+
+/// Create input: the two DIDs. Known before the first connection, so the actor can refuse
+/// anyone who is not in the match.
+#[derive(Serialize, Deserialize, Debug, Default, Clone)]
+pub struct MatchInput {
+    pub x: String,
+    pub o: String,
+}
+
+/// What a client sends when it connects: a short-lived service JWT from its PDS.
+#[derive(Serialize, Deserialize, Debug, Default, Clone)]
+pub struct ConnParams {
+    pub token: String,
+}
+
+/// Everything a client needs to draw the board and know whether it is their move.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub x: String,
+    pub o: String,
+    /// "X", "O", or "" for a spectator.
+    pub you: String,
+    pub cells: String,
+    pub won: String,
+    pub turn: String,
+    pub result: String,
+    pub moves: usize,
+}
+
+impl Snapshot {
+    pub fn of(m: &MatchState, did: &str) -> Snapshot {
+        Snapshot {
+            x: m.x.clone(),
+            o: m.o.clone(),
+            you: match m.mark_of(did) {
+                Some(rules::Mark::X) => "X".into(),
+                Some(rules::Mark::O) => "O".into(),
+                _ => String::new(),
+            },
+            cells: cells_of(&m.state),
+            won: won_of(&m.state),
+            turn: m.state.turn.as_char().to_string(),
+            result: result_of(&m.state.result),
+            moves: m.moves.len(),
+        }
+    }
+}
+
+fn cells_of(s: &rules::State) -> String {
+    let mut out = String::with_capacity(81);
+    for b in 0..9 {
+        for c in 0..9 {
+            out.push(s.sub[b][c].as_char());
+        }
+    }
+    out
+}
+
+fn won_of(s: &rules::State) -> String {
+    (0..9).map(|b| s.won[b].as_char()).collect()
+}
+
+fn result_of(o: &rules::Outcome) -> String {
+    match o {
+        rules::Outcome::XWins => "xWins",
+        rules::Outcome::OWins => "oWins",
+        rules::Outcome::Draw => "draw",
+        rules::Outcome::Ongoing => "ongoing",
+    }
+    .to_string()
+}
+
+/// Pushed to every connected client when the position changes.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct StateChanged {
+    pub cells: String,
+    pub won: String,
+    pub turn: String,
+    pub result: String,
+    pub moves: usize,
+}
+
+impl Event for StateChanged {
+    const NAME: &'static str = "state";
+}
+
+/// The outcome of a move or a resignation. A rule refusal is data the client can show —
+/// "it is not your turn" — rather than a transport error it can only log.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct MoveResponse {
+    pub played: bool,
+    pub reason: Option<String>,
+    pub snapshot: Snapshot,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Join;
+
+impl Action for Join {
+    type Output = Snapshot;
+    const NAME: &'static str = "join";
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct MakeMove {
+    pub board: u8,
+    pub cell: u8,
+}
+
+impl Action for MakeMove {
+    type Output = MoveResponse;
+    const NAME: &'static str = "move";
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Resign;
+
+impl Action for Resign {
+    type Output = MoveResponse;
+    const NAME: &'static str = "resign";
+}
+
+struct Inner {
+    game: MatchState,
+    /// conn id -> DID, filled in by `on_connect` after the token was verified.
+    conns: HashMap<String, String>,
+}
+
+pub struct MatchActor {
+    inner: Mutex<Inner>,
+}
+
+#[async_trait::async_trait]
+impl Actor for MatchActor {
+    type Input = MatchInput;
+    type Actions = (Join, MakeMove, Resign);
+    type Events = (StateChanged,);
+    type ConnParams = ConnParams;
+    type Action = rivetkit::action::Raw;
+
+    async fn create(ctx: &Ctx<Self>) -> Result<Self> {
+        let input: MatchInput = ctx.input()?;
+        if input.x.is_empty() || input.o.is_empty() || input.x == input.o {
+            bail!("match needs two distinct players");
+        }
+
+        ctx.sql()
+            .exec(
+                "CREATE TABLE IF NOT EXISTS moves (
+                    turn INTEGER PRIMARY KEY,
+                    board INTEGER NOT NULL,
+                    cell  INTEGER NOT NULL
+                );",
+            )
+            .await?;
+
+        // A restarted actor rebuilds the position from the moves it committed. The moves
+        // are the record; the in-memory state is a cache of them.
+        let result = ctx
+            .sql()
+            .query("SELECT board, cell FROM moves ORDER BY turn", None)
+            .await?;
+        let mut moves = Vec::new();
+        for row in result.rows {
+            let board = match row.first() {
+                Some(rivetkit::ColumnValue::Integer(v)) => *v as usize,
+                other => bail!("unexpected board column: {other:?}"),
+            };
+            let cell = match row.get(1) {
+                Some(rivetkit::ColumnValue::Integer(v)) => *v as usize,
+                other => bail!("unexpected cell column: {other:?}"),
+            };
+            moves.push(rules::Pos::new(board, cell));
+        }
+        Ok(Self {
+            inner: Mutex::new(Inner {
+                game: MatchState::from_moves(input.x, input.o, moves),
+                conns: HashMap::new(),
+            }),
+        })
+    }
+
+    /// Refuse the connection unless it carries a service JWT this service accepts.
+    async fn on_before_connect(
+        self: Arc<Self>,
+        _ctx: Ctx<Self>,
+        params: &Self::ConnParams,
+    ) -> Result<()> {
+        verify(&params.token).await.map(|_| ())
+    }
+
+    async fn on_connect(self: Arc<Self>, _ctx: Ctx<Self>, conn: ConnCtx<Self>) -> Result<()> {
+        let params = conn.params()?;
+        let claims = verify(&params.token).await?;
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.game.is_player(&claims.iss) {
+            bail!("{} is not in this match", claims.iss);
+        }
+        inner.conns.insert(conn.id().to_string(), claims.iss);
+        Ok(())
+    }
+
+    async fn on_disconnect(self: Arc<Self>, _ctx: Ctx<Self>, conn: ConnCtx<Self>) {
+        self.inner.lock().unwrap().conns.remove(conn.id());
+    }
+}
+
+/// Resolve the caller's DID, or refuse. The key comes from the DID document, so a token
+/// signed by anyone else cannot pass.
+async fn verify(token: &str) -> Result<uttt_atproto_auth::Claims> {
+    let claims = peek_claims(token)?;
+    let key = key_for(&claims.iss).await?;
+    let aud =
+        std::env::var("UTTT_AUD").unwrap_or_else(|_| "did:web:uttt.wickd.xyz#uttt_game".into());
+    let lxm = std::env::var("UTTT_LXM").unwrap_or_else(|_| "net.radiantware.uttt.match".into());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    verify_service_jwt(token, &key, &aud, Some(&lxm), now).map_err(|e| anyhow!("{e}"))
+}
+
+/// The issuer, decoded but *not* trusted — it only decides whose key to fetch. The
+/// signature check afterwards is what makes the claim real.
+fn peek_claims(token: &str) -> Result<uttt_atproto_auth::Claims> {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let payload = token
+        .split('.')
+        .nth(1)
+        .ok_or_else(|| anyhow!("token has no payload"))?;
+    let bytes = URL_SAFE_NO_PAD
+        .decode(payload)
+        .map_err(|_| anyhow!("payload is not base64url"))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+static KEYS: OnceLock<Mutex<HashMap<String, Multikey>>> = OnceLock::new();
+
+async fn key_for(did: &str) -> Result<Multikey> {
+    let cache = KEYS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(key) = cache.lock().unwrap().get(did) {
+        return Ok(key.clone());
+    }
+    let url = match did {
+        d if d.starts_with("did:plc:") => format!("https://plc.directory/{d}"),
+        d if d.starts_with("did:web:") => {
+            let host = d.trim_start_matches("did:web:").replace(':', "/");
+            format!("https://{host}/.well-known/did.json")
+        }
+        other => bail!("unsupported DID method: {other}"),
+    };
+    let doc: serde_json::Value = reqwest::get(&url).await?.error_for_status()?.json().await?;
+    let key = signing_key_from_did_doc(&doc)?;
+    cache.lock().unwrap().insert(did.to_string(), key.clone());
+    Ok(key)
+}
+
+/// Who is asking. Actions run on the actor, so this is the connection's verified DID.
+fn caller_did(actor: &MatchActor, ctx: &Ctx<MatchActor>) -> Result<String> {
+    let conn = ctx.conn().ok_or_else(|| anyhow!("no connection context"))?;
+    let inner = actor.inner.lock().unwrap();
+    inner
+        .conns
+        .get(conn.id())
+        .cloned()
+        .ok_or_else(|| anyhow!("connection is not authenticated"))
+}
+
+impl Handler<Join> for MatchActor {
+    async fn handle(self: Arc<Self>, ctx: Ctx<Self>, _action: Join) -> Result<Snapshot> {
+        let did = caller_did(&self, &ctx)?;
+        let inner = self.inner.lock().unwrap();
+        Ok(Snapshot::of(&inner.game, &did))
+    }
+}
+
+impl Handler<MakeMove> for MatchActor {
+    async fn handle(self: Arc<Self>, ctx: Ctx<Self>, action: MakeMove) -> Result<MoveResponse> {
+        let did = caller_did(&self, &ctx)?;
+        if action.board > 8 || action.cell > 8 {
+            bail!("board and cell are 0..8");
+        }
+        let pos = rules::Pos::new(action.board as usize, action.cell as usize);
+
+        // Validate under the lock, then persist, then broadcast. If the write fails the
+        // move never happened, and a restart replays exactly what was committed.
+        let turn: i64 = {
+            let mut inner = self.inner.lock().unwrap();
+            let turn = inner.game.moves.len() as i64;
+            match inner.game.play(&did, pos) {
+                Ok(()) => turn,
+                Err(reason) => {
+                    let snapshot = Snapshot::of(&inner.game, &did);
+                    return Ok(MoveResponse {
+                        played: false,
+                        reason: Some(reason.to_string()),
+                        snapshot,
+                    });
+                }
+            }
+        };
+
+        ctx.sql()
+            .execute(
+                "INSERT INTO moves (turn, board, cell) VALUES (?, ?, ?)",
+                Some(vec![
+                    BindParam::Integer(turn),
+                    BindParam::Integer(action.board as i64),
+                    BindParam::Integer(action.cell as i64),
+                ]),
+            )
+            .await?;
+
+        let (snapshot, event) = {
+            let inner = self.inner.lock().unwrap();
+            (
+                Snapshot::of(&inner.game, &did),
+                StateChanged {
+                    cells: cells_of(&inner.game.state),
+                    won: won_of(&inner.game.state),
+                    turn: inner.game.state.turn.as_char().to_string(),
+                    result: result_of(&inner.game.state.result),
+                    moves: inner.game.moves.len(),
+                },
+            )
+        };
+        ctx.emit(event)?;
+        Ok(MoveResponse {
+            played: true,
+            reason: None,
+            snapshot,
+        })
+    }
+}
+
+impl Handler<Resign> for MatchActor {
+    async fn handle(self: Arc<Self>, ctx: Ctx<Self>, _action: Resign) -> Result<MoveResponse> {
+        let did = caller_did(&self, &ctx)?;
+        let (response, event) = {
+            let mut inner = self.inner.lock().unwrap();
+            match inner.game.resign(&did) {
+                Ok(()) => {}
+                Err(reason) => {
+                    let snapshot = Snapshot::of(&inner.game, &did);
+                    return Ok(MoveResponse {
+                        played: false,
+                        reason: Some(reason.to_string()),
+                        snapshot,
+                    });
+                }
+            }
+            let snapshot = Snapshot::of(&inner.game, &did);
+            let event = StateChanged {
+                cells: cells_of(&inner.game.state),
+                won: won_of(&inner.game.state),
+                turn: inner.game.state.turn.as_char().to_string(),
+                result: result_of(&inner.game.state.result),
+                moves: inner.game.moves.len(),
+            };
+            (
+                MoveResponse {
+                    played: true,
+                    reason: None,
+                    snapshot,
+                },
+                event,
+            )
+        };
+        ctx.emit(event)?;
+        Ok(response)
+    }
+}
+
+/// The registry this binary serves.
+pub fn registry() -> Registry {
+    let mut registry = Registry::new();
+    registry.register_actor::<MatchActor>("match");
+    registry
+}
