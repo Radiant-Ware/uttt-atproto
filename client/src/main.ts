@@ -76,16 +76,21 @@ async function boot(): Promise<void> {
       agent = new Agent(result.session)
       me = result.session.did
     }
-    resumable = loadResume()
   }
+  resumable = loadResume()
   el<HTMLFormElement>('sign-in').addEventListener('submit', onSignIn)
   el('resume').addEventListener('click', () => {
     if (!resumable) return
-    openMatch(resumable).catch((err: unknown) => {
-      clearResume()
-      showNotice(`Could not resume: ${message(err)}`)
-      render()
-    })
+    el('resume').setAttribute('disabled', 'true')
+    openMatch(resumable)
+      .catch((err: unknown) => {
+        clearResume()
+        showNotice(`Could not resume: ${message(err)}`)
+      })
+      .finally(() => {
+        el('resume').removeAttribute('disabled')
+        render()
+      })
   })
   el('start').addEventListener('click', () => {
     startPlaying().catch((err: unknown) => showNotice(`Could not start a game: ${message(err)}`))
@@ -121,11 +126,12 @@ async function startPlaying(): Promise<void> {
   }
   el('start').setAttribute('disabled', 'true')
   try {
-    token = config.devToken ?? (await serviceToken())
-    if (!token) throw new Error('the PDS issued no service token')
-    await ensureRivetClient()
+    await ensureSession()
     queueConn = (rivet as any).queue.getOrCreate(['queue', 'main'], { params: { token } }).connect()
     queueConn.on('matched', (event: Matched) => {
+      // Being in a match means you are not looking for one. A pairing that arrives while a
+      // game is ongoing is ignored rather than yanking the player out of it.
+      if (snapshot && snapshot.result === 'ongoing') return
       matched = event
       openMatch(event).catch((err: unknown) => showNotice(`Could not open the match: ${message(err)}`))
     })
@@ -136,6 +142,14 @@ async function startPlaying(): Promise<void> {
   } finally {
     el('start').removeAttribute('disabled')
   }
+}
+
+/// Identity, token and engine client, resolved once per page load. Both starting and resuming
+/// go through here — resuming used to skip it and silently return because `token` was unset.
+async function ensureSession(): Promise<void> {
+  if (!me) throw new Error('sign in first')
+  if (!token) token = config.devToken ?? (await serviceToken())
+  await ensureRivetClient()
 }
 
 /// The engine client carries a short-lived token minted by the appview, so it is created when
@@ -178,7 +192,18 @@ async function serviceToken(): Promise<string> {
 }
 
 async function openMatch(event: Matched): Promise<void> {
-  if (!rivet || !token) return
+  await ensureSession()
+  if (!rivet || !token) throw new Error('the game runtime is not ready')
+  // Leave the queue: a player who is in a match must not still be waiting to be paired into
+  // another one.
+  if (queueConn) {
+    try {
+      await queueConn.action({ name: 'leave', args: [] })
+    } catch {
+      // the queue connection may already be gone; that is fine
+    }
+    queueConn = null
+  }
   el('waiting').hidden = true
   matched = event
   matchConn = rivet.match
