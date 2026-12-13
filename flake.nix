@@ -19,6 +19,13 @@
             gotools
             postgresql
             nodejs_22
+            rustc
+            cargo
+            rustfmt
+            clippy
+            gcc
+            pkg-config
+            openssl
             dnsutils
             openssl
             jq
