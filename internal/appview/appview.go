@@ -178,9 +178,13 @@ func (s *Server) issueRivetToken(w http.ResponseWriter, r *http.Request) {
 	body, err := json.Marshal(map[string]any{
 		"namespace": ns,
 		"duration":  duration,
+		// Measured, not guessed: actor create/read/list to find and start a match, and
+		// gateway read/create to open the socket. `create` on the gateway is what a
+		// WebSocket connection needs; without it the socket closes with
+		// auth.insufficient_permissions.
 		"grants": []map[string]any{
-			{"resource": "actor", "target": "any", "operations": []string{"create", "read"}},
-			{"resource": "actor_gateway", "target": "any", "operations": []string{"read"}},
+			{"resource": "actor", "target": "any", "operations": []string{"create", "read", "list"}},
+			{"resource": "actor_gateway", "target": "any", "operations": []string{"read", "create"}},
 		},
 	})
 	if err != nil {

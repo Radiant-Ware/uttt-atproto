@@ -59,19 +59,39 @@ services:
     image: rivetdev/engine:latest
     container_name: rivet-engine
     restart: unless-stopped
+    # The topology file is what tells a single instance that it is the leader datacenter;
+    # without it storage commands have nowhere to route.
+    command: ["--config", "/etc/rivet/config.json"]
     ports:
       - "127.0.0.1:6420:6420"
     environment:
       RIVET__AUTH__ADMIN_TOKEN: ${RIVET_ADMIN_TOKEN:?set RIVET_ADMIN_TOKEN in .env}
       RIVET__STORAGE__LOG_DIRECTORY: /var/lib/rivet/log
-      RIVET__OBJECT_STORAGE__PRIMARY__S3__BUCKET: ${S3_BUCKET}
-      RIVET__OBJECT_STORAGE__PRIMARY__S3__REGION: ${S3_REGION_CODE}
-      RIVET__OBJECT_STORAGE__PRIMARY__S3__ENDPOINT: ${S3_ENDPOINT}
-      RIVET__OBJECT_STORAGE__PRIMARY__S3__ACCESS_KEY_ID: ${S3_BUCKET}
-      RIVET__OBJECT_STORAGE__PRIMARY__S3__SECRET_ACCESS_KEY: ${S3_PASSWORD}
-      RIVET__OBJECT_STORAGE__PRIMARY__S3__PREFIX: rivet
+      RIVET__GUARD__HOST: 0.0.0.0
+      RIVET__GUARD__PORT: "6420"
+      RIVET__API_PEER__HOST: 127.0.0.1
+      RIVET__API_PEER__PORT: "6421"
+      RIVET__METRICS__HOST: 127.0.0.1
+      RIVET__METRICS__PORT: "6422"
+      # One storage worker holds every tablet, so there is nothing to place or split. Without
+      # this the depot never takes ownership of a tablet and every command answers
+      # routing_unavailable.
+      RIVET__STORAGE__BALANCING__ENABLED: "false"
+      RIVET__STORAGE__AUTO_PROVISION_PARTITIONS: "1"
+      RIVET__STORAGE__LOG_SHARD__MAX_DISK_BYTES: "4294967296"
+      RIVET__STORAGE__COLD_STORE__DISK_CACHE_BYTES: "0"
+      RIVET__STORAGE__WRITE_TO_COLD_AFTER_MS: "5000"
+      RIVET__STORAGE__STOP_TIMEOUT_MS: "6000"
+      RIVET__STORAGE__STOP_TEARDOWN_MS: "2000"
+      # Objects on a local volume for now: the S3 backend against bunny's preview is
+      # answered with routing_unavailable, which is a storage-backend problem to solve
+      # separately from getting the game running. The bucket is configured in .env and
+      # ready to switch back on (RIVET__OBJECT_STORAGE__PRIMARY__S3__*).
+      RIVET__OBJECT_STORAGE__PRIMARY__FILE_SYSTEM__PATH: /var/lib/rivet/objects
     volumes:
-      - ./rivet/log:/var/lib/rivet/log
+      - ./rivet/config:/etc/rivet:ro
+      - rivet_log:/var/lib/rivet/log
+      - rivet_objects:/var/lib/rivet/objects
 
   uttt-node:
     image: uttt-appview
@@ -91,3 +111,5 @@ services:
 
 volumes:
   pgdata:
+  rivet_log:
+  rivet_objects:

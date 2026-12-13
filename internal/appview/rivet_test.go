@@ -43,7 +43,8 @@ func TestIssueRivetToken(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "admin-secret") {
 		t.Error("the admin token leaked into the response")
 	}
-	for _, want := range []string{`"resource":"actor"`, `"actor_gateway"`, `"namespace":"default"`, `"duration":900`} {
+	for _, want := range []string{`"resource":"actor"`, `"actor_gateway"`, `"namespace":"default"`, `"duration":900`,
+		`"operations":["create","read","list"]`, `"operations":["read","create"]`} {
 		if !strings.Contains(gotBody, want) {
 			t.Errorf("request body missing %s: %s", want, gotBody)
 		}
