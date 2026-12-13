@@ -4,10 +4,12 @@
 package appview
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path"
@@ -34,6 +36,23 @@ type Source interface {
 // scope the profile requires. Never a wildcard repo scope.
 const Scopes = "atproto repo:net.radiantware.uttt.move?action=create repo:net.radiantware.uttt.game?action=create"
 
+// Rivet is how the appview reaches the game runtime. The admin credential stays here; the
+// browser gets a short-lived token that can only create and reach actors in one namespace.
+type Rivet struct {
+	// API is the control plane's base URL, reachable only from this service.
+	API string
+	// AdminToken is the control plane's admin credential. Never sent to a client.
+	AdminToken string
+	// Namespace defaults to "default".
+	Namespace string
+	// Duration is how long an issued token lasts, in seconds.
+	Duration int
+	// PublicURL is what the browser should connect to, e.g. https://rivet.wickd.xyz.
+	PublicURL string
+	// HTTP client for the control plane; nil means a default one.
+	HTTP *http.Client
+}
+
 // Server answers XRPC queries, serves the client, and publishes the OAuth client
 // metadata that the client_id points at. Now is injectable so status derivation is
 // testable.
@@ -46,6 +65,8 @@ type Server struct {
 	PublicURL string
 	// WebDir is the built client. Empty means no client is served.
 	WebDir string
+	// Rivet is optional; without it the page is served but cannot start a game.
+	Rivet *Rivet
 }
 
 // New returns a server over src.
@@ -98,6 +119,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/healthz":
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
+	case r.URL.Path == "/config.js":
+		s.serveConfig(w)
+	case r.URL.Path == "/api/rivet-token":
+		s.issueRivetToken(w, r)
 	case r.URL.Path == "/client-metadata.json":
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.Metadata())
@@ -108,6 +133,95 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// serveConfig hands the page the things that differ per deployment, none of them secret.
+func (s *Server) serveConfig(w http.ResponseWriter) {
+	cfg := map[string]string{
+		"aud": "did:web:" + strings.TrimPrefix(strings.TrimPrefix(s.PublicURL, "https://"), "http://") + "#uttt_game",
+		"lxm": "net.radiantware.uttt.match",
+	}
+	if s.Rivet != nil && s.Rivet.PublicURL != "" {
+		cfg["rivetUrl"] = s.Rivet.PublicURL
+	}
+	blob, err := json.Marshal(cfg)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "InternalServerError", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = fmt.Fprintf(w, "window.__UTTT__ = %s;\n", blob)
+}
+
+// issueRivetToken mints a short-lived scoped token for the browser. Grants: create and read
+// actors, and reach their gateways — enough to queue and play, nothing that registers nodes
+// or manages pools.
+func (s *Server) issueRivetToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.Rivet == nil || s.Rivet.API == "" || s.Rivet.AdminToken == "" {
+		writeError(w, http.StatusServiceUnavailable, "RivetNotConfigured", "the game runtime is not configured")
+		return
+	}
+	ns := s.Rivet.Namespace
+	if ns == "" {
+		ns = "default"
+	}
+	duration := s.Rivet.Duration
+	if duration <= 0 {
+		duration = 900
+	}
+	body, err := json.Marshal(map[string]any{
+		"namespace": ns,
+		"duration":  duration,
+		"grants": []map[string]any{
+			{"resource": "actor", "target": "any", "operations": []string{"create", "read"}},
+			{"resource": "actor_gateway", "target": "any", "operations": []string{"read"}},
+		},
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "InternalServerError", err.Error())
+		return
+	}
+	client := s.Rivet.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	req, err := http.NewRequest(http.MethodPost, strings.TrimSuffix(s.Rivet.API, "/")+"/auth/tokens", bytes.NewReader(body))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "InternalServerError", err.Error())
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+s.Rivet.AdminToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "RivetUnavailable", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "RivetUnavailable", err.Error())
+		return
+	}
+	if resp.StatusCode >= 300 {
+		writeError(w, http.StatusBadGateway, "RivetRejected", strings.TrimSpace(string(payload)))
+		return
+	}
+	var issued struct {
+		Token     string `json:"token"`
+		ExpiresTS int64  `json:"expires_ts"`
+	}
+	if err := json.Unmarshal(payload, &issued); err != nil || issued.Token == "" {
+		writeError(w, http.StatusBadGateway, "RivetRejected", "no token in the control plane's answer")
+		return
+	}
+	writeJSON(w, map[string]any{"token": issued.Token, "expiresTs": issued.ExpiresTS})
 }
 
 // serveClient serves the built browser client, falling back to index.html so the OAuth

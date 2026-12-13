@@ -31,6 +31,10 @@ services:
     network_mode: host
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      RIVET_API: http://127.0.0.1:6420
+      RIVET_ADMIN_TOKEN: ${RIVET_ADMIN_TOKEN:?set RIVET_ADMIN_TOKEN in .env}
+      RIVET_NAMESPACE: default
+      RIVET_PUBLIC_URL: https://rivet.wickd.xyz
     volumes:
       - ./web:/web:ro
     command: ["-addr", "127.0.0.1:8090", "-web", "/web", "-public-url", "https://uttt.wickd.xyz"]
@@ -50,6 +54,40 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  rivet-engine:
+    image: rivetdev/engine:latest
+    container_name: rivet-engine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6420:6420"
+    environment:
+      RIVET__AUTH__ADMIN_TOKEN: ${RIVET_ADMIN_TOKEN:?set RIVET_ADMIN_TOKEN in .env}
+      RIVET__STORAGE__LOG_DIRECTORY: /var/lib/rivet/log
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__BUCKET: ${S3_BUCKET}
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__REGION: ${S3_REGION_CODE}
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__ENDPOINT: ${S3_ENDPOINT}
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__ACCESS_KEY_ID: ${S3_BUCKET}
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__SECRET_ACCESS_KEY: ${S3_PASSWORD}
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__PREFIX: rivet
+    volumes:
+      - ./rivet/log:/var/lib/rivet/log
+
+  uttt-node:
+    image: uttt-appview
+    container_name: uttt-node
+    restart: unless-stopped
+    network_mode: host
+    entrypoint: ["/appview-actors"]
+    environment:
+      RIVET_ENDPOINT: http://127.0.0.1:6420
+      RIVET_TOKEN: ${RIVET_ADMIN_TOKEN}
+      RIVET_NAMESPACE: default
+      RIVET_POOL: default
+      UTTT_AUD: did:web:uttt.wickd.xyz#uttt_game
+      UTTT_LXM: net.radiantware.uttt.match
+    depends_on:
+      - rivet-engine
 
 volumes:
   pgdata:
