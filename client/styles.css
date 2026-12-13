@@ -101,3 +101,7 @@ button.linkish {
   background: none; border: 0; padding: 0; color: var(--accent);
   font: inherit; text-decoration: underline; cursor: pointer;
 }
+
+.sub.dimmed { opacity: .45; }
+.sub.active { box-shadow: 0 0 0 2px var(--accent) inset; }
+.sub.dimmed .cell, .sub.won .cell { cursor: default; }

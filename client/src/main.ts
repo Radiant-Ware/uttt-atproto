@@ -14,7 +14,12 @@ type Snapshot = {
   turn: string
   result: string
   moves: number
+  /** The sub-board the player to move must use; absent means a free move. */
+  next_board?: number | null
+  x_online: boolean
+  o_online: boolean
 }
+type Presence = { x_online: boolean; o_online: boolean }
 type MoveResponse = { played: boolean; reason?: string | null; snapshot: Snapshot }
 type Matched = { match_id: string; role: string; x: string; o: string }
 
@@ -45,6 +50,12 @@ let matchConn: any = null
 let matched: Matched | null = null
 let snapshot: Snapshot | null = null
 let notice: string | null = null
+// The match this browser was last in, so a player who closed or reloaded can come back.
+const RESUME_KEY = 'uttt.match'
+let resumable: Matched | null = null
+// Your own move, drawn locally until the actor's position includes it.
+let pendingCell: { board: number; cell: number; mark: 'X' | 'O' } | null = null
+let inFlight: { turn: number; board: number; cell: number } | null = null
 
 async function boot(): Promise<void> {
   // The engine client is created when a game starts: it needs a token that is minted per
@@ -65,8 +76,17 @@ async function boot(): Promise<void> {
       agent = new Agent(result.session)
       me = result.session.did
     }
+    resumable = loadResume()
   }
   el<HTMLFormElement>('sign-in').addEventListener('submit', onSignIn)
+  el('resume').addEventListener('click', () => {
+    if (!resumable) return
+    openMatch(resumable).catch((err: unknown) => {
+      clearResume()
+      showNotice(`Could not resume: ${message(err)}`)
+      render()
+    })
+  })
   el('start').addEventListener('click', () => {
     startPlaying().catch((err: unknown) => showNotice(`Could not start a game: ${message(err)}`))
   })
@@ -167,13 +187,24 @@ async function openMatch(event: Matched): Promise<void> {
       createWithInput: { x: event.x, o: event.o },
     })
     .connect()
-  matchConn.on('state', (state: { cells: string; won: string; turn: string; result: string; moves: number }) => {
+  // Actor events arrive as argument lists; a handler that spreads the raw array would set
+  // nothing at all, which reads as "the opponent left" forever.
+  matchConn.on('state', (...args: unknown[]) => {
     if (!snapshot) return
+    const state = (Array.isArray(args[0]) ? args[0][0] : args[0]) as Partial<Snapshot>
     snapshot = { ...snapshot, ...state }
+    renderBoard()
+  })
+  matchConn.on('presence', (...args: unknown[]) => {
+    if (!snapshot) return
+    const presence = (Array.isArray(args[0]) ? args[0][0] : args[0]) as Presence
+    snapshot = { ...snapshot, ...presence }
     renderBoard()
   })
   const joined: Snapshot = await matchConn.action({ name: 'join', args: [] })
   snapshot = joined
+  saveResume(event)
+  if (joined.result !== 'ongoing') clearResume()
   render()
 }
 
@@ -193,6 +224,33 @@ async function play(board: number, cell: number): Promise<void> {
   }
 }
 
+function saveResume(event: Matched): void {
+  try {
+    localStorage.setItem(RESUME_KEY, JSON.stringify(event))
+  } catch {
+    // storage may be unavailable in private modes; resuming is a convenience, not a promise
+  }
+  resumable = event
+}
+
+function loadResume(): Matched | null {
+  try {
+    const raw = localStorage.getItem(RESUME_KEY)
+    return raw ? (JSON.parse(raw) as Matched) : null
+  } catch {
+    return null
+  }
+}
+
+function clearResume(): void {
+  try {
+    localStorage.removeItem(RESUME_KEY)
+  } catch {
+    // ignore
+  }
+  resumable = null
+}
+
 function render(): void {
   const who = el('who')
   who.textContent = ''
@@ -207,6 +265,11 @@ function render(): void {
   }
   el('signed-out').hidden = Boolean(me)
   el('lobby').hidden = !me || Boolean(snapshot)
+  const resume = el('resume')
+  resume.hidden = !me || Boolean(snapshot) || !resumable || (me !== resumable.x && me !== resumable.o)
+  if (!resume.hidden) {
+    resume.textContent = `Resume the game you were in (${resumable?.role === 'X' ? 'as X' : 'as O'})`
+  }
   el('table').hidden = !snapshot
   el('start').hidden = !me || Boolean(snapshot)
   if (snapshot) renderBoard()
@@ -214,6 +277,7 @@ function render(): void {
 
 function renderBoard(): void {
   if (!snapshot) return
+  if (snapshot.result !== 'ongoing') clearResume()
   const status = el('status')
   status.textContent = ''
   if (notice) {
@@ -223,12 +287,25 @@ function renderBoard(): void {
     status.append(line)
   }
   const line = document.createElement('span')
+  const opponentOffline = snapshot.result === 'ongoing' &&
+    !(snapshot.you === 'X' ? snapshot.o_online : snapshot.x_online)
   if (snapshot.result !== 'ongoing') {
     line.textContent = describe(snapshot.result)
+  } else if (opponentOffline) {
+    line.innerHTML = '<strong>your opponent has left</strong>'
   } else if (snapshot.turn === snapshot.you) {
     line.innerHTML = '<strong>your move</strong>'
   } else {
     line.textContent = 'waiting for the other player'
+  }
+  if (snapshot.result === 'ongoing' && !opponentOffline) {
+    const forced = snapshot.next_board
+    const mineTurn = snapshot.turn === snapshot.you
+    line.append(document.createTextNode(
+      forced === null || forced === undefined
+        ? (mineTurn ? ' · play anywhere' : ' · they may play anywhere')
+        : (mineTurn ? ` · play in board ${forced + 1}` : ` · they play in board ${forced + 1}`),
+    ))
   }
   line.append(document.createTextNode(` · ${snapshot.moves} moves · you are ${snapshot.you}`))
   status.append(line)
@@ -236,14 +313,20 @@ function renderBoard(): void {
   const board = el('board')
   board.textContent = ''
   const mine = snapshot.turn === snapshot.you && snapshot.result === 'ongoing'
+  const forced = snapshot.next_board ?? null
   for (let b = 0; b < 9; b++) {
     const sub = document.createElement('div')
     sub.className = 'sub'
     const winner = snapshot.won[b]
+    const open = !winner || winner === '.'
     if (winner && winner !== '.') {
       sub.classList.add('won')
       sub.dataset.winner = winner
     }
+    // The board the server says you must play in is lit; the others are visibly out of play.
+    const playableBoard = mine && open && (forced === null || forced === b)
+    if (playableBoard) sub.classList.add('active')
+    else if (mine && open) sub.classList.add('dimmed')
     for (let c = 0; c < 9; c++) {
       const cell = document.createElement('button')
       cell.type = 'button'
@@ -252,8 +335,11 @@ function renderBoard(): void {
       if (mark === 'X' || mark === 'O') {
         cell.classList.add(mark)
         cell.textContent = mark
+      } else if (pendingCell && pendingCell.board === b && pendingCell.cell === c) {
+        cell.classList.add(pendingCell.mark, 'pending')
+        cell.textContent = pendingCell.mark
       }
-      if (mine) {
+      if (playableBoard && mark === '.') {
         cell.addEventListener('click', () => void play(b, c))
       } else {
         cell.disabled = true

@@ -48,10 +48,15 @@ pub struct Snapshot {
     pub turn: String,
     pub result: String,
     pub moves: usize,
+    /// The sub-board the player to move must play in; absent means a free move.
+    pub next_board: Option<u8>,
+    /// Whether each player currently has a connection. A game waits for one who left.
+    pub x_online: bool,
+    pub o_online: bool,
 }
 
 impl Snapshot {
-    pub fn of(m: &MatchState, did: &str) -> Snapshot {
+    pub fn of(m: &MatchState, did: &str, x_online: bool, o_online: bool) -> Snapshot {
         Snapshot {
             x: m.x.clone(),
             o: m.o.clone(),
@@ -65,8 +70,45 @@ impl Snapshot {
             turn: m.state.turn.as_char().to_string(),
             result: result_of(&m.state.result),
             moves: m.moves.len(),
+            next_board: match m.state.next {
+                rules::Next::Forced(b) if m.state.is_open(b) => Some(b as u8),
+                _ => None,
+            },
+            x_online,
+            o_online,
         }
     }
+}
+
+/// Snapshot from an already-locked state, so presence and position come from one read.
+fn snapshot_locked(inner: &Inner, did: &str) -> Snapshot {
+    let (x_online, o_online) = presence(inner);
+    Snapshot::of(&inner.game, did, x_online, o_online)
+}
+
+/// Who has a live connection right now.
+fn presence(inner: &Inner) -> (bool, bool) {
+    let mut x = false;
+    let mut o = false;
+    for did in inner.conns.values() {
+        if did == &inner.game.x {
+            x = true;
+        } else if did == &inner.game.o {
+            o = true;
+        }
+    }
+    (x, o)
+}
+
+/// Pushed when a player connects or leaves, so the other one is never left guessing.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Presence {
+    pub x_online: bool,
+    pub o_online: bool,
+}
+
+impl Event for Presence {
+    const NAME: &'static str = "presence";
 }
 
 fn cells_of(s: &rules::State) -> String {
@@ -157,7 +199,7 @@ pub struct MatchActor {
 impl Actor for MatchActor {
     type Input = MatchInput;
     type Actions = (Join, MakeMove, Resign);
-    type Events = (StateChanged,);
+    type Events = (StateChanged, Presence);
     type ConnParams = ConnParams;
     type Action = rivetkit::action::Raw;
 
@@ -212,19 +254,23 @@ impl Actor for MatchActor {
         verify(&params.token).await.map(|_| ())
     }
 
-    async fn on_connect(self: Arc<Self>, _ctx: Ctx<Self>, conn: ConnCtx<Self>) -> Result<()> {
+    async fn on_connect(self: Arc<Self>, ctx: Ctx<Self>, conn: ConnCtx<Self>) -> Result<()> {
         let params = conn.params()?;
         let claims = verify(&params.token).await?;
-        let mut inner = self.inner.lock().unwrap();
-        if !inner.game.is_player(&claims.iss) {
-            bail!("{} is not in this match", claims.iss);
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if !inner.game.is_player(&claims.iss) {
+                bail!("{} is not in this match", claims.iss);
+            }
+            inner.conns.insert(conn.id().to_string(), claims.iss);
         }
-        inner.conns.insert(conn.id().to_string(), claims.iss);
-        Ok(())
+        self.announce_presence(&ctx)
     }
 
-    async fn on_disconnect(self: Arc<Self>, _ctx: Ctx<Self>, conn: ConnCtx<Self>) {
+    async fn on_disconnect(self: Arc<Self>, ctx: Ctx<Self>, conn: ConnCtx<Self>) {
         self.inner.lock().unwrap().conns.remove(conn.id());
+        // The player who stayed should learn they are alone, not discover it by waiting.
+        let _ = self.announce_presence(&ctx);
     }
 }
 
@@ -290,11 +336,25 @@ fn caller_did(actor: &MatchActor, ctx: &Ctx<MatchActor>) -> Result<String> {
         .ok_or_else(|| anyhow!("connection is not authenticated"))
 }
 
+impl MatchActor {
+    fn announce_presence(&self, ctx: &Ctx<Self>) -> Result<()> {
+        let (x_online, o_online) = {
+            let inner = self.inner.lock().unwrap();
+            presence(&inner)
+        };
+        ctx.emit(Presence { x_online, o_online })
+    }
+
+    fn snapshot_of(&self, did: &str) -> Snapshot {
+        let inner = self.inner.lock().unwrap();
+        snapshot_locked(&inner, did)
+    }
+}
+
 impl Handler<Join> for MatchActor {
     async fn handle(self: Arc<Self>, ctx: Ctx<Self>, _action: Join) -> Result<Snapshot> {
         let did = caller_did(&self, &ctx)?;
-        let inner = self.inner.lock().unwrap();
-        Ok(Snapshot::of(&inner.game, &did))
+        Ok(self.snapshot_of(&did))
     }
 }
 
@@ -314,7 +374,7 @@ impl Handler<MakeMove> for MatchActor {
             match inner.game.play(&did, pos) {
                 Ok(()) => turn,
                 Err(reason) => {
-                    let snapshot = Snapshot::of(&inner.game, &did);
+                    let snapshot = snapshot_locked(&inner, &did);
                     return Ok(MoveResponse {
                         played: false,
                         reason: Some(reason.to_string()),
@@ -338,7 +398,7 @@ impl Handler<MakeMove> for MatchActor {
         let (snapshot, event) = {
             let inner = self.inner.lock().unwrap();
             (
-                Snapshot::of(&inner.game, &did),
+                snapshot_locked(&inner, &did),
                 StateChanged {
                     cells: cells_of(&inner.game.state),
                     won: won_of(&inner.game.state),
@@ -365,7 +425,7 @@ impl Handler<Resign> for MatchActor {
             match inner.game.resign(&did) {
                 Ok(()) => {}
                 Err(reason) => {
-                    let snapshot = Snapshot::of(&inner.game, &did);
+                    let snapshot = snapshot_locked(&inner, &did);
                     return Ok(MoveResponse {
                         played: false,
                         reason: Some(reason.to_string()),
@@ -373,7 +433,7 @@ impl Handler<Resign> for MatchActor {
                     });
                 }
             }
-            let snapshot = Snapshot::of(&inner.game, &did);
+            let snapshot = snapshot_locked(&inner, &did);
             let event = StateChanged {
                 cells: cells_of(&inner.game.state),
                 won: won_of(&inner.game.state),

@@ -174,3 +174,23 @@ mod tests {
         assert_eq!(m.turn_did(), O);
     }
 }
+
+#[cfg(test)]
+mod presence_hint {
+    use super::*;
+    use uttt_rules::Next;
+
+    #[test]
+    fn a_snapshot_names_the_forced_board() {
+        // Fresh game: the first move may be anywhere.
+        let mut m = Match::new("did:plc:x", "did:plc:o");
+        assert_eq!(m.state.next, Next::Any);
+        // X opens at (4,4): O must play board 4.
+        m.play("did:plc:x", rules::Pos::new(4, 4)).unwrap();
+        assert_eq!(m.state.next, Next::Forced(4));
+        // Closing board 4 grants a free move.
+        m.state.won[4] = rules::Mark::X;
+        m.state.next = Next::Any;
+        assert_eq!(m.state.next, Next::Any);
+    }
+}
