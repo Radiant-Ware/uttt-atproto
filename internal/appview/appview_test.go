@@ -14,6 +14,7 @@ import (
 
 	"github.com/radiant-ware/uttt-atproto/internal/game"
 	"github.com/radiant-ware/uttt-atproto/internal/lexicon"
+	"github.com/radiant-ware/uttt-atproto/internal/rating"
 	"github.com/radiant-ware/uttt-atproto/internal/rules"
 	"github.com/radiant-ware/uttt-atproto/internal/store"
 )
@@ -23,6 +24,8 @@ type fixtureSource struct {
 	game    game.Game
 	records []game.Record
 	other   []game.Game
+	// receipts stand in for the result records the index would hold
+	receipts []rating.Receipt
 }
 
 func newFixture(t *testing.T, mutate func(*fixtureSource)) *fixtureSource {
@@ -67,6 +70,23 @@ func (s *fixtureSource) Game(_ context.Context, uri string) (game.Game, error) {
 
 func (s *fixtureSource) MovesForGame(_ context.Context, uri string) ([]game.Record, error) {
 	return s.records, nil
+}
+
+func (s *fixtureSource) ResultsForActor(_ context.Context, did string, _ int) ([]rating.Receipt, error) {
+	// The store returns both sides of every match this player was in, because what one
+	// receipt means depends on the other; the fake must do the same or the tests would
+	// pass on a source that answers a narrower question.
+	var out []rating.Receipt
+	for _, m := range rating.Matches(s.receipts) {
+		if m.X == did || m.O == did {
+			out = append(out, m.Receipts...)
+		}
+	}
+	return out, nil
+}
+
+func (s *fixtureSource) AllResults(_ context.Context) ([]rating.Receipt, error) {
+	return s.receipts, nil
 }
 
 func (s *fixtureSource) GamesForActor(_ context.Context, did string, _ int) ([]game.Game, error) {

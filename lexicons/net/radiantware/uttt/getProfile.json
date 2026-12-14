@@ -1,0 +1,74 @@
+{
+  "lexicon": 1,
+  "id": "net.radiantware.uttt.getProfile",
+  "description": "A player's standing, computed from the result receipts on the network rather than stored: the rating is a fold over their matches in the order they ended.",
+  "defs": {
+    "main": {
+      "type": "query",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actor"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "format": "did"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "actor",
+            "rating",
+            "games",
+            "wins",
+            "losses",
+            "draws",
+            "unconfirmed",
+            "flagged"
+          ],
+          "properties": {
+            "actor": {
+              "type": "string",
+              "format": "did"
+            },
+            "rating": {
+              "type": "integer",
+              "description": "Elo, seeded at 1200, rounded to the nearest point."
+            },
+            "games": {
+              "type": "integer",
+              "description": "Matches counted in the rating: confirmed or unconfirmed, never flagged."
+            },
+            "wins": {
+              "type": "integer"
+            },
+            "losses": {
+              "type": "integer"
+            },
+            "draws": {
+              "type": "integer"
+            },
+            "unconfirmed": {
+              "type": "integer",
+              "description": "Matches counted without the opponent's receipt."
+            },
+            "flagged": {
+              "type": "integer",
+              "description": "Matches whose two receipts disagree; they do not affect the rating."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "InvalidRequest"
+        }
+      ]
+    }
+  }
+}

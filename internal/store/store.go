@@ -15,6 +15,7 @@ import (
 	"github.com/radiant-ware/uttt-atproto/internal/game"
 	"github.com/radiant-ware/uttt-atproto/internal/lexicon"
 	"github.com/radiant-ware/uttt-atproto/internal/pds"
+	"github.com/radiant-ware/uttt-atproto/internal/rating"
 )
 
 // Store wraps a connection pool.
@@ -288,6 +289,9 @@ func (s *Store) PurgeAccount(ctx context.Context, did string) error {
 	defer tx.Rollback(ctx)
 	for _, q := range []string{
 		`delete from moves where author = $1`,
+		// A deleted account's receipts go with it. The opponent's receipt of the same
+		// match stays: it is theirs, and its match becomes unconfirmed, which is true.
+		`delete from results where author = $1`,
 		`delete from games where challenger = $1 or opponent = $1`,
 		`delete from players where did = $1`,
 	} {
@@ -296,4 +300,87 @@ func (s *Store) PurgeAccount(ctx context.Context, did string) error {
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// PutResult stores one receipt. It is idempotent in both directions: the record's AT-URI is
+// the primary key (at-least-once delivery re-stores the same row) and (author, match) is
+// unique (a client that republishes its own receipt overwrites it, because the record key
+// is the match id). The bool reports that the row is stored, which on a conflict is an
+// update rather than an insert.
+func (s *Store) PutResult(ctx context.Context, uri, cid string, value lexicon.Result) (bool, error) {
+	ended, err := time.Parse(time.RFC3339Nano, value.EndedAt)
+	if err != nil {
+		return false, fmt.Errorf("store: result %s endedAt %q: %w", uri, value.EndedAt, err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		insert into results (at_uri, cid, author, match, opponent, role, outcome, moves, transcript, ended_at)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		on conflict (author, match) do update set
+			at_uri     = excluded.at_uri,
+			cid        = excluded.cid,
+			opponent   = excluded.opponent,
+			role       = excluded.role,
+			outcome    = excluded.outcome,
+			moves      = excluded.moves,
+			transcript = excluded.transcript,
+			ended_at   = excluded.ended_at,
+			indexed_at = now()`,
+		uri, cid, pds.AuthorOf(uri), value.Match, value.Opponent, value.Role, value.Outcome,
+		value.Moves, value.Transcript, ended); err != nil {
+		return false, fmt.Errorf("store: put result %s: %w", uri, err)
+	}
+	return true, nil
+}
+
+// DeleteResult removes a receipt whose record is gone from its repository. The match it
+// named keeps the other side's receipt, and what that adds up to is rating's decision.
+func (s *Store) DeleteResult(ctx context.Context, uri string) error {
+	if _, err := s.pool.Exec(ctx, `delete from results where at_uri = $1`, uri); err != nil {
+		return fmt.Errorf("store: delete result %s: %w", uri, err)
+	}
+	return nil
+}
+
+const resultColumns = `at_uri, cid, author, match, opponent, role, outcome, moves, transcript, ended_at`
+
+func scanReceipts(rows pgx.Rows) ([]rating.Receipt, error) {
+	defer rows.Close()
+	var out []rating.Receipt
+	for rows.Next() {
+		var r rating.Receipt
+		if err := rows.Scan(&r.URI, &r.CID, &r.Author, &r.Match, &r.Opponent, &r.Role,
+			&r.Outcome, &r.Moves, &r.Transcript, &r.EndedAt); err != nil {
+			return nil, fmt.Errorf("store: scan result: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ResultsForActor returns every receipt of every match this player was in — their own and
+// their opponents' — because what a receipt means depends on the other side of it.
+func (s *Store) ResultsForActor(ctx context.Context, did string, limit int) ([]rating.Receipt, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	rows, err := s.pool.Query(ctx, `
+		select `+resultColumns+` from results
+		where match in (select match from results where author = $1 or opponent = $1)
+		order by ended_at desc
+		limit $2`, did, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: results for %s: %w", did, err)
+	}
+	return scanReceipts(rows)
+}
+
+// AllResults returns every receipt in the index, which is what the rating fold needs: a
+// player's rating depends on each opponent's rating at the time, so it is a fold over the
+// whole table rather than one player's slice of it.
+func (s *Store) AllResults(ctx context.Context) ([]rating.Receipt, error) {
+	rows, err := s.pool.Query(ctx, `select `+resultColumns+` from results order by ended_at, match`)
+	if err != nil {
+		return nil, fmt.Errorf("store: all results: %w", err)
+	}
+	return scanReceipts(rows)
 }

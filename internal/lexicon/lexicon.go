@@ -13,6 +13,7 @@ const (
 	NSIDGetGame     = "net.radiantware.uttt.getGame"
 	NSIDListMyGames = "net.radiantware.uttt.listMyGames"
 	NSIDGetChain    = "net.radiantware.uttt.getChain"
+	NSIDResult      = "net.radiantware.uttt.result"
 )
 
 // StrongRef is com.atproto.repo.strongRef: a record's AT-URI together with the
@@ -42,4 +43,22 @@ type Move struct {
 	Cell      int        `json:"cell" cbor:"cell"`
 	Prev      *StrongRef `json:"prev,omitempty" cbor:"prev,omitempty"`
 	CreatedAt string     `json:"createdAt" cbor:"createdAt"`
+}
+
+// Result is the net.radiantware.uttt.result record: one player's receipt for one finished
+// match, written into that player's own repository. The record key is the match id, so a
+// retry overwrites this player's receipt instead of publishing a second one.
+//
+// A receipt is evidence, not authority: the match actor decided the game. Two receipts of
+// one match must agree — mirrored opponents and roles, the same outcome, move count and
+// transcript — and `internal/rating` is what decides whether they do.
+type Result struct {
+	Type       string `json:"$type,omitempty" cbor:"$type,omitempty"`
+	Match      string `json:"match" cbor:"match"`
+	Opponent   string `json:"opponent" cbor:"opponent"`
+	Role       string `json:"role" cbor:"role"`
+	Outcome    string `json:"outcome" cbor:"outcome"`
+	Moves      int    `json:"moves" cbor:"moves"`
+	Transcript string `json:"transcript" cbor:"transcript"`
+	EndedAt    string `json:"endedAt" cbor:"endedAt"`
 }

@@ -1,0 +1,117 @@
+{
+  "lexicon": 1,
+  "id": "net.radiantware.uttt.getResults",
+  "description": "The result receipts a player has published, newest first, each marked with whether the other side's receipt agrees with it.",
+  "defs": {
+    "main": {
+      "type": "query",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actor"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "format": "did",
+            "description": "The player whose receipts to return."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "results"
+          ],
+          "properties": {
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#entry"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "InvalidRequest"
+        }
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "uri",
+        "match",
+        "opponent",
+        "role",
+        "outcome",
+        "moves",
+        "transcript",
+        "endedAt",
+        "status"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "The receipt record."
+        },
+        "match": {
+          "type": "string"
+        },
+        "opponent": {
+          "type": "string",
+          "format": "did"
+        },
+        "role": {
+          "type": "string",
+          "knownValues": [
+            "X",
+            "O"
+          ]
+        },
+        "outcome": {
+          "type": "string",
+          "knownValues": [
+            "xWins",
+            "oWins",
+            "draw",
+            "abandoned"
+          ]
+        },
+        "moves": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 81
+        },
+        "transcript": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "status": {
+          "type": "string",
+          "knownValues": [
+            "confirmed",
+            "unconfirmed",
+            "flagged"
+          ],
+          "description": "confirmed: both players' receipts agree. unconfirmed: the opponent has not published one. flagged: the two disagree, so neither is believed."
+        }
+      }
+    }
+  }
+}

@@ -76,7 +76,7 @@ func backfill(ctx context.Context, st *store.Store, client *pds.Client) error {
 		return err
 	}
 	fmt.Printf("backfill: %d players\n", len(players))
-	var games, moves int
+	var games, moves, results int
 	for _, did := range players {
 		gameRecords, err := client.ListRecords(did, feed.CollectionGame)
 		if err != nil {
@@ -116,8 +116,29 @@ func backfill(ctx context.Context, st *store.Store, client *pds.Client) error {
 			}
 			moves++
 		}
+
+		// Receipts are written by a player into their own repository, so they are found by
+		// reading repositories — the same pass, not a separate one.
+		resultRecords, err := client.ListRecords(did, feed.CollectionResult)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "backfill %s results: %v\n", did, err)
+		}
+		for _, r := range resultRecords {
+			var res lexicon.Result
+			if err := json.Unmarshal(r.Value, &res); err != nil {
+				fmt.Fprintf(os.Stderr, "backfill %s: bad result %s: %v\n", did, r.URI, err)
+				continue
+			}
+			if _, err := st.PutResult(ctx, r.URI, r.CID, res); err != nil {
+				return err
+			}
+			if err := st.AddPlayer(ctx, res.Opponent); err != nil {
+				return err
+			}
+			results++
+		}
 	}
-	fmt.Printf("backfill: indexed %d games and %d moves\n", games, moves)
+	fmt.Printf("backfill: indexed %d games, %d moves and %d results\n", games, moves, results)
 	return nil
 }
 
@@ -161,8 +182,20 @@ func tail(ctx context.Context, st *store.Store, client *pds.Client, host string)
 			return err
 		}
 		url := feed.SubscribeURL(host, cursor)
-		conn, _, err := websocket.DefaultDialer.DialContext(ctx, url, nil)
+		conn, resp, err := websocket.DefaultDialer.DialContext(ctx, url, nil)
 		if err != nil {
+			// A cursor Jetstream will not accept is refused with a 4xx and retried forever,
+			// which looks exactly like a network fault. It happens when the stream's sequence
+			// is reset or a cursor arrives from another host. Nothing is lost by giving it up:
+			// backfill reads the players' repositories, so records written in the gap are
+			// still indexed.
+			if cursor > 0 && resp != nil && resp.StatusCode >= 400 && resp.StatusCode < 500 {
+				fmt.Fprintf(os.Stderr, "tail: cursor %d refused (HTTP %d); taking the live tail from now, backfill covers the gap\n", cursor, resp.StatusCode)
+				if err := st.SaveCursor(ctx, "jetstream", 0); err != nil {
+					return err
+				}
+				continue
+			}
 			fmt.Fprintf(os.Stderr, "tail: dial: %v (retrying in %s)\n", err, backoff)
 			sleep(ctx, backoff)
 			backoff = min(backoff*2, 30*time.Second)
@@ -255,6 +288,18 @@ func apply(ctx context.Context, st *store.Store, client *pds.Client, ev feed.Eve
 			}
 			_, err := st.PutMove(ctx, ev.Key(), ev.CID, m)
 			return err
+		case feed.CollectionResult:
+			var r lexicon.Result
+			if err := json.Unmarshal(ev.Record, &r); err != nil {
+				return fmt.Errorf("result record: %w", err)
+			}
+			// The opponent is a participant of the match even if they never published a
+			// receipt, and backfill reads repositories, not matches.
+			if err := st.AddPlayer(ctx, r.Opponent); err != nil {
+				return err
+			}
+			_, err := st.PutResult(ctx, ev.Key(), ev.CID, r)
+			return err
 		}
 	case "delete":
 		if ev.Collection == feed.CollectionMove {
@@ -262,6 +307,9 @@ func apply(ctx context.Context, st *store.Store, client *pds.Client, ev feed.Eve
 		}
 		if ev.Collection == feed.CollectionGame {
 			return st.DeleteGame(ctx, ev.Key())
+		}
+		if ev.Collection == feed.CollectionResult {
+			return st.DeleteResult(ctx, ev.Key())
 		}
 	}
 	return nil

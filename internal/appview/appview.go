@@ -1,6 +1,7 @@
-// Package appview serves the three XRPC queries over derived state. It reads records
-// from a Source (the database) and derives everything else with internal/game, so what a
-// caller sees is a replay of what the players wrote, not a row this service maintains.
+// Package appview serves the XRPC queries over derived state. Two kinds of record are
+// read: the retired move chain, which internal/game still resolves for the old queries, and
+// the result receipts, whose standing comes from internal/rating. Nothing a caller sees is a
+// row this service maintains — it is a fold over what the players wrote.
 package appview
 
 import (
@@ -10,16 +11,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/radiant-ware/uttt-atproto/internal/game"
 	"github.com/radiant-ware/uttt-atproto/internal/pds"
+	"github.com/radiant-ware/uttt-atproto/internal/rating"
 	"github.com/radiant-ware/uttt-atproto/internal/rules"
 	"github.com/radiant-ware/uttt-atproto/internal/store"
 )
@@ -30,6 +34,8 @@ type Source interface {
 	Game(ctx context.Context, uri string) (game.Game, error)
 	MovesForGame(ctx context.Context, gameURI string) ([]game.Record, error)
 	GamesForActor(ctx context.Context, did string, limit int) ([]game.Game, error)
+	ResultsForActor(ctx context.Context, did string, limit int) ([]rating.Receipt, error)
+	AllResults(ctx context.Context) ([]rating.Receipt, error)
 }
 
 // Scopes this client asks for. The game writes no records, so it needs no repo scope; what it
@@ -286,6 +292,14 @@ func (s *Server) xrpc(w http.ResponseWriter, r *http.Request) {
 		s.listMyGames(ctx, w, q.Get("actor"), limit)
 	case "net.radiantware.uttt.getChain":
 		s.getChain(ctx, w, q.Get("game"))
+	case "net.radiantware.uttt.getResults":
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		s.getResults(ctx, w, q.Get("actor"), limit)
+	case "net.radiantware.uttt.getProfile":
+		s.getProfile(ctx, w, q.Get("actor"))
+	case "net.radiantware.uttt.getLeaderboard":
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		s.getLeaderboard(ctx, w, limit)
 	default:
 		writeError(w, http.StatusNotImplemented, "MethodNotImplemented", nsid+" is not implemented here")
 	}
@@ -529,4 +543,157 @@ func writeJSON(w http.ResponseWriter, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		fmt.Fprintf(w, `{"error":"InternalServerError"}`)
 	}
+}
+
+// --- result receipts -------------------------------------------------------------
+//
+// These three read the receipts players wrote into their own repositories. Nothing here is
+// stored: a receipt's meaning (agreed, one-sided, disputed) and a player's rating are both
+// folds over the records, so the database can be rebuilt from the network without changing
+// an answer.
+
+type getResultsOutput struct {
+	Results []getResultsEntry `json:"results"`
+}
+
+type getResultsEntry struct {
+	URI        string `json:"uri"`
+	Match      string `json:"match"`
+	Opponent   string `json:"opponent"`
+	Role       string `json:"role"`
+	Outcome    string `json:"outcome"`
+	Moves      int    `json:"moves"`
+	Transcript string `json:"transcript"`
+	EndedAt    string `json:"endedAt"`
+	Status     string `json:"status"`
+}
+
+type getProfileOutput struct {
+	Actor       string `json:"actor"`
+	Rating      int    `json:"rating"`
+	Games       int    `json:"games"`
+	Wins        int    `json:"wins"`
+	Losses      int    `json:"losses"`
+	Draws       int    `json:"draws"`
+	Unconfirmed int    `json:"unconfirmed"`
+	Flagged     int    `json:"flagged"`
+}
+
+type getLeaderboardOutput struct {
+	Players []getLeaderboardPlayer `json:"players"`
+}
+
+type getLeaderboardPlayer struct {
+	Actor  string `json:"actor"`
+	Rating int    `json:"rating"`
+	Games  int    `json:"games"`
+}
+
+func (s *Server) getResults(ctx context.Context, w http.ResponseWriter, actor string, limit int) {
+	if actor == "" {
+		writeError(w, http.StatusBadRequest, "InvalidRequest", "actor is required")
+		return
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	receipts, err := s.src.ResultsForActor(ctx, actor, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "InternalServerError", err.Error())
+		return
+	}
+	// Matches come back oldest first, which is the order a rating folds in; the player's
+	// history reads newest first.
+	matches := rating.Matches(receipts)
+	out := getResultsOutput{Results: make([]getResultsEntry, 0, len(matches))}
+	for i := len(matches) - 1; i >= 0 && len(out.Results) < limit; i-- {
+		m := matches[i]
+		r, ok := m.ReceiptFor(actor)
+		if !ok {
+			continue
+		}
+		out.Results = append(out.Results, getResultsEntry{
+			URI:        r.URI,
+			Match:      m.Match,
+			Opponent:   r.Opponent,
+			Role:       r.Role,
+			Outcome:    r.Outcome,
+			Moves:      r.Moves,
+			Transcript: r.Transcript,
+			EndedAt:    r.EndedAt.UTC().Format(time.RFC3339Nano),
+			Status:     string(m.Status),
+		})
+	}
+	writeJSON(w, out)
+}
+
+// standing folds the whole table. One player's rating is not a property of their own
+// receipts alone — each match is scored against the opponent's rating at that moment — so
+// the fold has to see every match. The cost is one scan of the receipts per request, which
+// is the right trade while the table fits in memory; a per-match rating table would be a
+// cache, and a cache of a fold is a second source of truth.
+func (s *Server) standing(ctx context.Context) (map[string]*rating.Standing, error) {
+	receipts, err := s.src.AllResults(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return rating.Table(rating.Matches(receipts)), nil
+}
+
+func (s *Server) getProfile(ctx context.Context, w http.ResponseWriter, actor string) {
+	if actor == "" {
+		writeError(w, http.StatusBadRequest, "InvalidRequest", "actor is required")
+		return
+	}
+	table, err := s.standing(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "InternalServerError", err.Error())
+		return
+	}
+	st, ok := table[actor]
+	if !ok {
+		// A player with no receipts is unrated, not unknown: answer with the seed rather
+		// than an error, so a client can show a profile for anyone.
+		st = &rating.Standing{Actor: actor, Rating: rating.Seed}
+	}
+	writeJSON(w, getProfileOutput{
+		Actor:       actor,
+		Rating:      int(math.Round(st.Rating)),
+		Games:       st.Games,
+		Wins:        st.Wins,
+		Losses:      st.Losses,
+		Draws:       st.Draws,
+		Unconfirmed: st.Unconfirmed,
+		Flagged:     st.Flagged,
+	})
+}
+
+func (s *Server) getLeaderboard(ctx context.Context, w http.ResponseWriter, limit int) {
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
+	table, err := s.standing(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "InternalServerError", err.Error())
+		return
+	}
+	players := make([]getLeaderboardPlayer, 0, len(table))
+	for _, st := range table {
+		players = append(players, getLeaderboardPlayer{
+			Actor: st.Actor, Rating: int(math.Round(st.Rating)), Games: st.Games,
+		})
+	}
+	sort.Slice(players, func(i, j int) bool {
+		if players[i].Rating != players[j].Rating {
+			return players[i].Rating > players[j].Rating
+		}
+		if players[i].Games != players[j].Games {
+			return players[i].Games > players[j].Games
+		}
+		return players[i].Actor < players[j].Actor
+	})
+	if len(players) > limit {
+		players = players[:limit]
+	}
+	writeJSON(w, getLeaderboardOutput{Players: players})
 }

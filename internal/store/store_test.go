@@ -27,7 +27,7 @@ func newTestStore(t *testing.T) *Store {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(s.Close)
-	if _, err := s.pool.Exec(ctx, `truncate games, moves, game_forks, indexer_cursor`); err != nil {
+	if _, err := s.pool.Exec(ctx, `truncate games, moves, results, game_forks, indexer_cursor`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	return s
@@ -243,5 +243,158 @@ func TestStoreFeedsResolve(t *testing.T) {
 	}
 	if !v.YourTurn("did:plc:y") || v.YourTurn("did:plc:x") {
 		t.Fatalf("yourTurn is wrong for %+v", v.Game)
+	}
+}
+
+const (
+	resultXURI = "at://did:plc:x/net.radiantware.uttt.result/m-1"
+	resultOURI = "at://did:plc:y/net.radiantware.uttt.result/m-1"
+)
+
+func aResult(match, opponent, role, outcome, transcript string, moves int, endedAt string) lexicon.Result {
+	return lexicon.Result{Type: lexicon.NSIDResult, Match: match, Opponent: opponent, Role: role,
+		Outcome: outcome, Moves: moves, Transcript: transcript, EndedAt: endedAt}
+}
+
+func TestPutResultStoresBothSidesOfOneMatch(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	x := aResult("m-1", "did:plc:y", "X", "xWins", "h1", 7, "2026-12-13T12:00:00.000Z")
+	o := aResult("m-1", "did:plc:x", "O", "xWins", "h1", 7, "2026-12-13T12:00:01.000Z")
+	if _, err := s.PutResult(ctx, resultXURI, "bafy1", x); err != nil {
+		t.Fatalf("put x: %v", err)
+	}
+	if _, err := s.PutResult(ctx, resultOURI, "bafy2", o); err != nil {
+		t.Fatalf("put o: %v", err)
+	}
+	got, err := s.AllResults(ctx)
+	if err != nil {
+		t.Fatalf("all: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d receipts, want 2", len(got))
+	}
+	for _, r := range got {
+		if r.Match != "m-1" || r.Transcript != "h1" || r.Moves != 7 {
+			t.Errorf("receipt %+v", r)
+		}
+		if r.Author != "did:plc:x" && r.Author != "did:plc:y" {
+			t.Errorf("author must come from the record's URI, got %q", r.Author)
+		}
+	}
+}
+
+func TestPutResultRepublishedOverwritesTheSameReceipt(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	// The record key is the match id, so a client that fixes its receipt publishes at the
+	// same key: one row, updated, not two.
+	first := aResult("m-1", "did:plc:y", "X", "xWins", "wrong", 7, "2026-12-13T12:00:00.000Z")
+	if _, err := s.PutResult(ctx, resultXURI, "bafy1", first); err != nil {
+		t.Fatal(err)
+	}
+	second := aResult("m-1", "did:plc:y", "X", "xWins", "right", 7, "2026-12-13T12:00:05.000Z")
+	if _, err := s.PutResult(ctx, resultXURI, "bafy2", second); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AllResults(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("%d rows after a republish, want 1", len(got))
+	}
+	if got[0].Transcript != "right" || got[0].CID != "bafy2" {
+		t.Errorf("the newer receipt should win: %+v", got[0])
+	}
+}
+
+func TestResultsForActorReturnsBothSidesOfTheirMatches(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.PutResult(ctx, resultXURI, "b1", aResult("m-1", "did:plc:y", "X", "xWins", "h1", 7, "2026-12-13T12:00:00.000Z")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutResult(ctx, resultOURI, "b2", aResult("m-1", "did:plc:x", "O", "xWins", "h1", 7, "2026-12-13T12:00:01.000Z")); err != nil {
+		t.Fatal(err)
+	}
+	// An unrelated match, which must not leak into either player's view.
+	other := "at://did:plc:z/net.radiantware.uttt.result/m-2"
+	if _, err := s.PutResult(ctx, other, "b3", aResult("m-2", "did:plc:w", "X", "draw", "h2", 81, "2026-12-13T13:00:00.000Z")); err != nil {
+		t.Fatal(err)
+	}
+	for _, did := range []string{"did:plc:x", "did:plc:y"} {
+		got, err := s.ResultsForActor(ctx, did, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("%s sees %d receipts, want 2", did, len(got))
+		}
+		for _, r := range got {
+			if r.Match != "m-1" {
+				t.Errorf("%s sees another match: %+v", did, r)
+			}
+		}
+	}
+	if got, _ := s.ResultsForActor(ctx, "did:plc:nobody", 10); len(got) != 0 {
+		t.Errorf("a stranger sees %d receipts", len(got))
+	}
+}
+
+func TestDeleteResultLeavesTheOtherSide(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.PutResult(ctx, resultXURI, "b1", aResult("m-1", "did:plc:y", "X", "xWins", "h1", 7, "2026-12-13T12:00:00.000Z")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutResult(ctx, resultOURI, "b2", aResult("m-1", "did:plc:x", "O", "xWins", "h1", 7, "2026-12-13T12:00:01.000Z")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteResult(ctx, resultXURI); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AllResults(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Author != "did:plc:y" {
+		t.Fatalf("deleting one side should leave the other: %+v", got)
+	}
+}
+
+func TestPutResultRejectsAMalformedReceipt(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	bad := aResult("m-1", "did:plc:y", "Q", "xWins", "h1", 7, "2026-12-13T12:00:00.000Z")
+	if _, err := s.PutResult(ctx, resultXURI, "b1", bad); err == nil {
+		t.Fatal("a role outside X and O must not be stored")
+	}
+	if _, err := s.PutResult(ctx, resultXURI, "b1", aResult("m-1", "did:plc:y", "X", "xWins", "h1", 82, "2026-12-13T12:00:00.000Z")); err == nil {
+		t.Fatal("more than 81 moves must not be stored")
+	}
+	if _, err := s.PutResult(ctx, resultXURI, "b1", aResult("m-1", "did:plc:y", "X", "xWins", "h1", 7, "not a time")); err == nil {
+		t.Fatal("an unparsable endedAt must not be stored")
+	}
+}
+
+func TestPurgeAccountTakesItsReceiptsAndLeavesTheOpponents(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.PutResult(ctx, resultXURI, "b1", aResult("m-1", "did:plc:y", "X", "xWins", "h1", 7, "2026-12-13T12:00:00.000Z")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutResult(ctx, resultOURI, "b2", aResult("m-1", "did:plc:x", "O", "xWins", "h1", 7, "2026-12-13T12:00:01.000Z")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PurgeAccount(ctx, "did:plc:x"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AllResults(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Author != "did:plc:y" {
+		t.Fatalf("purging x should leave y's receipt alone: %+v", got)
 	}
 }

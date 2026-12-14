@@ -11,8 +11,9 @@ import (
 
 // Collections this indexer cares about.
 const (
-	CollectionGame = "net.radiantware.uttt.game"
-	CollectionMove = "net.radiantware.uttt.move"
+	CollectionGame   = "net.radiantware.uttt.game"
+	CollectionMove   = "net.radiantware.uttt.move"
+	CollectionResult = "net.radiantware.uttt.result"
 )
 
 // Event is one commit from Jetstream: a record being created, updated or deleted in a
@@ -77,7 +78,7 @@ func ParseCommit(payload []byte) (Event, bool, error) {
 
 // Wanted reports whether this event is one of ours.
 func Wanted(collection string) bool {
-	return collection == CollectionGame || collection == CollectionMove
+	return collection == CollectionGame || collection == CollectionMove || collection == CollectionResult
 }
 
 // SubscribeURL builds the v2 live-tail URL for two collections and an optional cursor.
@@ -85,7 +86,7 @@ func Wanted(collection string) bool {
 func SubscribeURL(host string, cursor int64) string {
 	host = strings.TrimSuffix(host, "/")
 	u := host + "/xrpc/network.bsky.jetstream.subscribeEvents?collections=" + CollectionGame +
-		"&collections=" + CollectionMove + "&kinds=commit"
+		"&collections=" + CollectionMove + "&collections=" + CollectionResult + "&kinds=commit"
 	if cursor > 0 {
 		u += fmt.Sprintf("&cursor=%d", cursor)
 	}
