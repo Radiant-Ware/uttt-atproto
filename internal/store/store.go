@@ -215,6 +215,18 @@ type Counts struct {
 	CursorUpdated time.Time
 }
 
+// TouchHeartbeat records that the indexer is alive. The cursor alone cannot say that: it
+// advances when an event arrives, so on a quiet network it looks dead while the tail is
+// perfectly healthy.
+func (s *Store) TouchHeartbeat(ctx context.Context) error {
+	if _, err := s.pool.Exec(ctx, `
+		insert into indexer_cursor (id, seq, updated_at) values ('indexer', 0, now())
+		on conflict (id) do update set updated_at = now()`); err != nil {
+		return fmt.Errorf("store: heartbeat: %w", err)
+	}
+	return nil
+}
+
 // Counts reads the index's size and the tail's position.
 func (s *Store) Counts(ctx context.Context) (Counts, error) {
 	var c Counts
@@ -223,7 +235,12 @@ func (s *Store) Counts(ctx context.Context) (Counts, error) {
 			(select count(*) from results),
 			(select count(*) from players),
 			coalesce((select seq from indexer_cursor where id = 'jetstream'), 0),
-			coalesce((select updated_at from indexer_cursor where id = 'jetstream'), to_timestamp(0))`,
+			-- Liveness comes from the heartbeat, not the cursor: a quiet network would make
+			-- a healthy tailer look dead.
+			coalesce(
+				(select updated_at from indexer_cursor where id = 'indexer'),
+				(select updated_at from indexer_cursor where id = 'jetstream'),
+				to_timestamp(0))`,
 	).Scan(&c.Results, &c.Players, &c.CursorSeq, &c.CursorUpdated)
 	if err != nil {
 		return Counts{}, fmt.Errorf("store: counts: %w", err)

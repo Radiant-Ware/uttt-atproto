@@ -108,8 +108,31 @@ func tail(ctx context.Context, st *store.Store, host string) error {
 			case <-stop:
 			}
 		}()
+		// A heartbeat says the tailer is alive; the cursor cannot, because it only moves when
+		// an event arrives and a quiet network would look like a dead indexer.
+		beating := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			if err := st.TouchHeartbeat(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "tail: heartbeat: %v\n", err)
+			}
+			for {
+				select {
+				case <-beating:
+					return
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if err := st.TouchHeartbeat(ctx); err != nil {
+						fmt.Fprintf(os.Stderr, "tail: heartbeat: %v\n", err)
+					}
+				}
+			}
+		}()
 		n, err := pump(ctx, st, conn)
 		close(stop)
+		close(beating)
 		conn.Close()
 		fmt.Printf("tail: %d events, then %v\n", n, err)
 	}

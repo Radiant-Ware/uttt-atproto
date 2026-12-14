@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/radiant-ware/uttt-atproto/internal/lexicon"
 )
@@ -225,5 +226,25 @@ func TestPurgeAccountTakesItsReceiptsAndLeavesTheOpponents(t *testing.T) {
 	}
 	if len(players) != 0 {
 		t.Errorf("purged player still listed: %v", players)
+	}
+}
+
+func TestTheHeartbeatIsSeparateFromTheCursor(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	// An idle indexer has a heartbeat and no cursor movement at all; the health check has to
+	// be able to tell that apart from a dead one.
+	if err := s.TouchHeartbeat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.Counts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.CursorSeq != 0 {
+		t.Errorf("cursor moved without an event: %+v", c)
+	}
+	if c.CursorUpdated.IsZero() || time.Since(c.CursorUpdated) > time.Minute {
+		t.Errorf("heartbeat did not record a fresh time: %+v", c)
 	}
 }
