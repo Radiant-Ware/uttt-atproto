@@ -38,6 +38,10 @@
 
 * { box-sizing: border-box; }
 
+/* `hidden` must win over the display rules below: a fixed-position login page with
+   `display: grid` would otherwise stay on screen after sign-in. */
+[hidden] { display: none !important; }
+
 body {
   margin: 0 auto;
   max-width: 46rem;
@@ -49,7 +53,9 @@ body {
   line-height: 1.5;
 }
 
-header h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+header h1 { font-size: 1.15rem; margin: 0 0 .25rem; }
+header h1 a { display: inline-flex; align-items: center; gap: .5rem; }
+.mark { display: block; }
 header h1 a { color: var(--text); text-decoration: none; }
 .tagline { margin: 0 0 .75rem; color: var(--muted); font-size: .95rem; }
 .who { font-size: .9rem; color: var(--muted); }
@@ -161,4 +167,87 @@ h2 { font-size: .95rem; font-weight: 600; margin: 0 0 .5rem; color: var(--muted)
   .rows li { grid-template-columns: 1.5rem 1fr auto; }
   .rows .what { display: none; }
   #history-rows li { grid-template-columns: minmax(0, 1fr) auto auto; }
+}
+
+/* --- the login page ---------------------------------------------------------------
+   Its own screen: fixed to the window so it is centred vertically whatever the body's
+   padding does, and nothing of the game behind it. */
+
+.login {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: var(--bg);
+  overflow-y: auto;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 28rem;
+  text-align: left;
+}
+
+.login-head {
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+  margin-bottom: .75rem;
+}
+
+.login-logo { display: block; width: 64px; height: 64px; flex: none; }
+
+.login-title {
+  font-size: clamp(1.5rem, 5vw, 2.15rem);
+  hyphens: manual;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  margin: 0;
+  text-wrap: balance;
+}
+
+.login .tagline { margin: 0 0 1.5rem; font-size: .95rem; }
+
+.login-form { display: grid; gap: .6rem; }
+.login-form label { margin: 0; }
+.login-form input { width: 100%; min-width: 0; font-size: 1rem; padding: .65rem .7rem; }
+.login-form button { padding: .6rem 1rem; }
+
+.handle-field { position: relative; }
+
+.suggestions {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  right: 0;
+  top: calc(100% + .25rem);
+  margin: 0;
+  padding: .25rem;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 22%, transparent);
+  max-height: 15rem;
+  overflow-y: auto;
+}
+
+.suggestions li {
+  display: flex;
+  align-items: baseline;
+  gap: .5rem;
+  padding: .45rem .55rem;
+  border-radius: .35rem;
+  cursor: pointer;
+}
+
+.suggestions li[aria-selected="true"] { background: color-mix(in srgb, var(--surface) 70%, var(--accent)); }
+.suggestions .handle { font-family: ui-monospace, monospace; font-size: .9rem; }
+.suggestions .name { color: var(--muted); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.login .hint { margin: 1.25rem 0 0; }
+
+@media (max-width: 26rem) {
+  .login-head { flex-direction: column; align-items: flex-start; gap: .6rem; }
 }

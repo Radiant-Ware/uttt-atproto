@@ -39,7 +39,7 @@ const types = {
 
 async function proxy(res, path) {
   try {
-    const r = await fetch(upstream + path)
+    const r = await fetch(upstream + path, { method: 'GET' })
     res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') ?? 'application/json' })
     res.end(Buffer.from(await r.arrayBuffer()))
   } catch (err) {
@@ -60,7 +60,10 @@ createServer(async (req, res) => {
     })};\n`)
     return
   }
-  if (url.pathname.startsWith('/xrpc/')) return proxy(res, url.pathname + url.search)
+  if (url.pathname.startsWith('/xrpc/') || url.pathname.startsWith('/api/') ||
+      url.pathname.startsWith('/oauth/') || url.pathname === '/client-metadata.json') {
+    return proxy(res, url.pathname + url.search)
+  }
   const name = url.pathname === '/' ? 'index.html' : normalize(url.pathname).replace(/^\/+/, '')
   const file = join(dist, name)
   if (!file.startsWith(dist)) {

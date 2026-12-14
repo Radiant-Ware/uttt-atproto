@@ -48,6 +48,8 @@ type HistoryEntry = {
   status: string
 }
 type LeaderRow = { actor: string; rating: number; games: number }
+/** One row of the login page's typeahead. */
+type Suggestion = { did: string; handle: string; displayName?: string }
 
 declare global {
   interface Window {
@@ -82,6 +84,10 @@ let resumable: Matched | null = null
 // Your own move, drawn locally until the actor's position includes it.
 let pendingCell: { board: number; cell: number; mark: 'X' | 'O' } | null = null
 let inFlight: { turn: number; board: number; cell: number } | null = null
+// Login typeahead: what came back, which row the keyboard is on, and the pending fetch.
+let suggestions: Suggestion[] = []
+let suggestionIndex = -1
+let suggestTimer: number | null = null
 
 async function boot(): Promise<void> {
   // The engine client is created when a game starts: it needs a token that is minted per
@@ -111,6 +117,11 @@ async function boot(): Promise<void> {
   void flushOutbox()
   void refreshCommunity()
   el<HTMLFormElement>('sign-in').addEventListener('submit', onSignIn)
+  const handle = el<HTMLInputElement>('handle')
+  handle.addEventListener('input', onHandleInput)
+  handle.addEventListener('keydown', onHandleKeydown)
+  // Leaving the field closes the list, but not before a mousedown on a row has been handled.
+  handle.addEventListener('blur', () => window.setTimeout(hideSuggestions, 120))
   el('resume').addEventListener('click', () => {
     if (!resumable) return
     el('resume').setAttribute('disabled', 'true')
@@ -130,8 +141,128 @@ async function boot(): Promise<void> {
   render()
 }
 
+/// A DID is an identity, not a search term: there is nothing to suggest, and the query would
+/// hand the identifier to someone else's search engine for no reason.
+function looksLikeDID(value: string): boolean {
+  return /^did:[a-z]+:/i.test(value)
+}
+
+function hideSuggestions(): void {
+  suggestions = []
+  suggestionIndex = -1
+  const list = el('handle-suggestions')
+  list.hidden = true
+  list.textContent = ''
+  el('handle').setAttribute('aria-expanded', 'false')
+}
+
+function renderSuggestions(): void {
+  const list = el('handle-suggestions')
+  list.textContent = ''
+  if (suggestions.length === 0) {
+    hideSuggestions()
+    return
+  }
+  suggestions.forEach((s, i) => {
+    const li = document.createElement('li')
+    li.id = `handle-suggestion-${i}`
+    li.setAttribute('role', 'option')
+    li.setAttribute('aria-selected', i === suggestionIndex ? 'true' : 'false')
+    const handle = document.createElement('span')
+    handle.className = 'handle'
+    handle.textContent = s.handle
+    li.append(handle)
+    if (s.displayName) {
+      const name = document.createElement('span')
+      name.className = 'name'
+      name.textContent = s.displayName
+      li.append(name)
+    }
+    // mousedown, not click: the input's blur fires first and would take the row away.
+    li.addEventListener('mousedown', (ev) => {
+      ev.preventDefault()
+      pickSuggestion(i)
+    })
+    list.append(li)
+  })
+  list.hidden = false
+  el('handle').setAttribute('aria-expanded', 'true')
+  const active = document.getElementById(`handle-suggestion-${suggestionIndex}`)
+  if (active) active.scrollIntoView({ block: 'nearest' })
+}
+
+async function requestSuggestions(query: string): Promise<void> {
+  try {
+    const res = await fetch(`/api/handle-suggest?q=${encodeURIComponent(query)}`)
+    if (!res.ok) {
+      hideSuggestions()
+      return
+    }
+    const body = (await res.json()) as { actors?: Suggestion[] }
+    // The answer may arrive after more typing; only show it if it still matches.
+    const current = el<HTMLInputElement>('handle').value.trim()
+    if (current !== query || looksLikeDID(current)) {
+      hideSuggestions()
+      return
+    }
+    suggestions = body.actors ?? []
+    suggestionIndex = -1
+    renderSuggestions()
+  } catch {
+    // Suggestions are a convenience; a failure is silence, not an error message.
+    hideSuggestions()
+  }
+}
+
+function onHandleInput(): void {
+  const value = el<HTMLInputElement>('handle').value.trim()
+  if (suggestTimer !== null) window.clearTimeout(suggestTimer)
+  if (value.length < 2 || looksLikeDID(value)) {
+    hideSuggestions()
+    return
+  }
+  suggestTimer = window.setTimeout(() => void requestSuggestions(value), 180)
+}
+
+/// Choosing a row fills the field and signs in: the point of a suggestion is one click.
+function pickSuggestion(i: number): void {
+  const choice = suggestions[i]
+  if (!choice) return
+  el<HTMLInputElement>('handle').value = choice.handle
+  hideSuggestions()
+  el<HTMLFormElement>('sign-in').requestSubmit()
+}
+
+function moveSuggestion(delta: number): void {
+  if (suggestions.length === 0) return
+  suggestionIndex = (suggestionIndex + delta + suggestions.length) % suggestions.length
+  renderSuggestions()
+}
+
+function onHandleKeydown(ev: KeyboardEvent): void {
+  if (ev.key === 'ArrowDown') {
+    ev.preventDefault()
+    moveSuggestion(suggestionIndex < 0 ? 1 : 1)
+    return
+  }
+  if (ev.key === 'ArrowUp') {
+    ev.preventDefault()
+    moveSuggestion(-1)
+    return
+  }
+  if (ev.key === 'Escape') {
+    hideSuggestions()
+    return
+  }
+  if (ev.key === 'Enter' && suggestionIndex >= 0) {
+    ev.preventDefault()
+    pickSuggestion(suggestionIndex)
+  }
+}
+
 async function onSignIn(ev: Event): Promise<void> {
   ev.preventDefault()
+  hideSuggestions()
   const handle = el<HTMLInputElement>('handle').value.trim()
   if (!handle) return
   try {
@@ -561,7 +692,10 @@ function render(): void {
     out.addEventListener('click', () => void signOut())
     who.append(out)
   }
-  el('signed-out').hidden = Boolean(me)
+  // One screen or the other: the login page has nothing of the game on it.
+  el('login-view').hidden = Boolean(me)
+  el('game-view').hidden = !me
+  renderNotice()
   el('lobby').hidden = !me || Boolean(snapshot)
   const resume = el('resume')
   resume.hidden = !me || Boolean(snapshot) || !resumable || (me !== resumable.x && me !== resumable.o)
@@ -658,11 +792,25 @@ function describe(result: string): string {
   return 'in play'
 }
 
+/// The notice area exists twice — once per view — because only one view is ever on screen and
+/// the sign-in page needs to report its own failures where the player is looking.
+function renderNotice(): void {
+  const text = notice ?? ''
+  for (const id of ['notice', 'login-notice']) {
+    const box = document.getElementById(id)
+    if (!box) continue
+    box.hidden = !text
+    box.textContent = text
+  }
+}
+
 function showNotice(text: string): void {
   notice = text
+  renderNotice()
   renderBoard()
   window.setTimeout(() => {
     notice = null
+    renderNotice()
     renderBoard()
   }, 8000)
 }
@@ -687,11 +835,13 @@ function randomState(): string {
 }
 
 boot().catch((err: unknown) => {
-  const box = document.getElementById('notice')
-  if (box) {
-    box.hidden = false
-    box.textContent = `Could not start: ${message(err)}`
-  }
+  // Before this was split into two views the failure notice lived in the page's main flow and
+  // stayed visible. Now it has to be put where the player is looking: the login page, which is
+  // the only thing they can see when boot fails.
+  notice = `Could not start: ${message(err)}`
+  const login = document.getElementById('login-view')
+  if (login) login.hidden = false
+  renderNotice()
   console.error(err)
 })
 

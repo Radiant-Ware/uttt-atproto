@@ -8,9 +8,11 @@ records.
 every finished match leaves a signed receipt in your own repository. No passwords, no user
 table."
 
-**0:10 — sign in.** Type a handle. Point at the consent screen: *identity*, one `rpc` scope for
-the game socket, and one repository collection. "That is the whole permission set — it cannot
-read your posts."
+**0:10 — sign in.** Type the first few letters of a handle and pick from the suggestions —
+they come from Bluesky's typeahead, proxied through this service so the search is rate limited
+and cached in one place. A DID gets no suggestions: it is an identity, not a search term. Point
+at the consent screen: *identity*, one `rpc` scope for the game socket, and one repository
+collection. "That is the whole permission set — it cannot read your posts."
 
 **0:25 — find a game.** Click it in both windows. The second click pairs with the first: two
 DIDs, a match id, and both browsers on the same board. "The pairing is an actor on the server;

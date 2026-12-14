@@ -9,55 +9,83 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header>
-    <h1><a href="/">Ultimate Tic-Tac-Toe</a></h1>
-    <p class="tagline">Sign in with your Bluesky or atproto account. The game is decided by a server.</p>
-    <div id="who" class="who"></div>
-  </header>
+  <!-- The login page: nothing of the game is on it, and it is centred in the window. -->
+  <div id="login-view" class="login" hidden>
+    <main class="login-card">
+      <div class="login-head">
+        <img class="login-logo" src="/uttt-logo.svg" alt="" width="64" height="64">
+        <h1 class="login-title">Ultimate Tic&#8209;Tac&#8209;Toe</h1>
+      </div>
+      <p class="tagline">Sign in with your Bluesky or atproto account. The game is decided by a server.</p>
 
-  <main>
-    <div id="notice" class="notice" hidden></div>
-
-    <section id="signed-out" hidden>
-      <form id="sign-in">
-        <label for="handle">Your handle</label>
-        <input id="handle" name="handle" placeholder="you.bsky.social" autocomplete="username" required>
+      <form id="sign-in" class="login-form" novalidate>
+        <label for="handle">Your handle or DID</label>
+        <div class="handle-field">
+          <input id="handle" name="handle" type="text" placeholder="you.bsky.social"
+                 autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
+                 role="combobox" aria-autocomplete="list" aria-expanded="false"
+                 aria-controls="handle-suggestions" aria-describedby="handle-hint" required>
+          <ul id="handle-suggestions" class="suggestions" role="listbox" aria-label="accounts" hidden></ul>
+        </div>
         <button type="submit">Sign in</button>
       </form>
-    </section>
 
-    <section id="lobby" hidden>
-      <button id="start" type="button">Find a game</button>
-      <button id="resume" type="button" hidden>Resume the game you were in</button>
-      <p id="waiting" class="hint" hidden>Waiting for an opponent…</p>
-      <p class="hint">You will be paired with the next player who asks.</p>
-    </section>
+      <p class="hint" id="handle-hint">Signing in shares your atproto identity, asks your PDS for a game
+        token, and lets you publish match receipts to one collection. Nothing else.</p>
 
-    <section id="table" hidden>
-      <div id="status" class="status"></div>
-      <div id="board" class="board" aria-label="ultimate tic-tac-toe board"></div>
-    </section>
-    <section id="standing" hidden>
-      <h2>Your standing</h2>
-      <p class="standing-value"><span id="rating">–</span> <span class="standing-detail" id="record"></span></p>
-    </section>
+      <div id="login-notice" class="notice" hidden></div>
+    </main>
+  </div>
 
-    <section id="history" hidden>
-      <h2>Your matches</h2>
-      <p class="hint" id="history-empty" hidden></p>
-      <p class="hint">A match is <em>confirmed</em> when both players published the same result,
-        and <em>flagged</em> when they disagree — or when a receipt could not be checked against
-        the match actor's signature, which is what an old or hand-written record looks like.
-        Flagged matches do not count towards a rating.</p>
-      <ol class="rows" id="history-rows"></ol>
-    </section>
+  <!-- The game. -->
+  <div id="game-view" hidden>
+    <header>
+      <h1>
+        <a href="/">
+          <img class="mark" src="/uttt-logo.svg" alt="" width="30" height="30">
+          Ultimate Tic-Tac-Toe
+        </a>
+      </h1>
+      <div id="who" class="who"></div>
+    </header>
 
-    <section id="leaderboard" hidden>
-      <h2>Leaderboard</h2>
-      <p class="hint" id="leaderboard-empty" hidden></p>
-      <ol class="rows" id="leaderboard-rows"></ol>
-    </section>
-  </main>
+    <main>
+      <div id="notice" class="notice" hidden></div>
+
+      <section id="lobby" hidden>
+        <button id="start" type="button">Find a game</button>
+        <button id="resume" type="button" hidden>Resume the game you were in</button>
+        <p id="waiting" class="hint" hidden>Waiting for an opponent…</p>
+        <p class="hint">You will be paired with the next player who asks.</p>
+      </section>
+
+      <section id="table" hidden>
+        <div id="status" class="status"></div>
+        <div id="board" class="board" aria-label="ultimate tic-tac-toe board"></div>
+      </section>
+
+      <section id="standing" hidden>
+        <h2>Your standing</h2>
+        <p class="standing-value"><span id="rating">–</span> <span class="standing-detail" id="record"></span></p>
+      </section>
+
+      <section id="history" hidden>
+        <h2>Your matches</h2>
+        <p class="hint" id="history-empty" hidden></p>
+        <p class="hint">A match is <em>confirmed</em> when both players published the same result,
+          and <em>flagged</em> when they disagree — or when a receipt could not be checked against
+          the match actor's signature, which is what an old or hand-written record looks like.
+          Flagged matches do not count towards a rating.</p>
+        <ol class="rows" id="history-rows"></ol>
+      </section>
+
+      <section id="leaderboard" hidden>
+        <h2>Leaderboard</h2>
+        <p class="hint" id="leaderboard-empty" hidden></p>
+        <ol class="rows" id="leaderboard-rows"></ol>
+      </section>
+    </main>
+  </div>
 
   <script src="/config.js"></script>
   <script type="module" src="/app.js"></script>

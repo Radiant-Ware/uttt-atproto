@@ -89,6 +89,14 @@ type Server struct {
 	Reads  *throttle.Limiter
 	// metrics is this process's own counters; created by New.
 	metrics *counters
+	// SearchBase is the AppView the login page's handle suggestions come from; empty means
+	// the public Bluesky one. HTTP is the client used for it, injectable for tests.
+	SearchBase string
+	HTTP       *http.Client
+	// Suggest limits the typeahead. It is a convenience, so it gets its own budget rather
+	// than competing with the game's.
+	Suggest *throttle.Limiter
+	suggest *suggestCache
 }
 
 // New returns a server over src.
@@ -99,6 +107,8 @@ func New(src Source) *Server {
 		metrics: newCounters(),
 		Tokens:  throttle.New(6, 3),    // a player reloads a page or three; a script waits
 		Reads:   throttle.New(120, 40), // a page asks for three; a loop gets a hundred
+		Suggest: throttle.New(120, 30), // one per pause in typing
+		suggest: newSuggestCache(),
 	}
 }
 
@@ -201,6 +211,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.serveDID(w)
 	case r.URL.Path == "/config.js":
 		s.serveConfig(w)
+	case r.URL.Path == "/api/handle-suggest":
+		if ok, wait := s.Suggest.Allow(clientIP(r)); !ok {
+			s.metrics.throttledOnce()
+			throttleReply(w, wait)
+			return
+		}
+		s.serveHandleSuggest(w, r)
 	case r.URL.Path == "/api/rivet-token":
 		if ok, wait := s.Tokens.Allow(clientIP(r)); !ok {
 			s.metrics.throttledOnce()
