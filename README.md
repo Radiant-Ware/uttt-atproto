@@ -116,6 +116,7 @@ internal/store     the Postgres index (receipts, players, cursor)
 internal/rating    pair the two receipts of a match, classify, fold Elo
 internal/receipt   the signature on a receipt, and the statement both sides sign
 internal/feed      Jetstream v2 envelope and commit parsing
+internal/throttle  the token buckets on the two endpoints worth abusing
 internal/pds       the subset of the PDS XRPC API this service uses
 game/rules         RULESET-1, pure Rust
 game/atproto       verify an atproto service JWT against a DID document

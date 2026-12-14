@@ -14,6 +14,25 @@ concurrency:
 jobs:
   go:
     runs-on: ubuntu-latest
+    # The store tests are the only place the SQL runs, and without a database they skip —
+    # which is how a migration that added a column but not its index shipped once. With a
+    # service they run in CI, against the same migrations the deployment applies.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: uttt_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/uttt_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
 
@@ -33,6 +52,15 @@ jobs:
             exit 1
           fi
 
+      # Forward-only, idempotent, and applied in order — the same files the deployment runs.
+      - name: migrations
+        run: |
+          for f in deploy/migrations/*.sql; do
+            echo "applying $f"
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f"
+          done
+          psql "$TEST_DATABASE_URL" -tAc "select count(*) from results"
+
       - name: vet
         run: go vet ./...
 
@@ -45,8 +73,11 @@ jobs:
       - name: coverage
         run: go tool cover -func=coverage.out | tail -n 1
 
-      - name: replay determinism x50
-        run: go test ./internal/rules -run TestReplayDeterminism -count=50
+      # The Go engine is gone (the actor's Rust one replaced it), so the determinism gate
+      # that used to replay it here now covers the other order-dependent fold in this
+      # service: a player's rating must not depend on the order receipts arrived in.
+      - name: rating fold determinism x50
+        run: go test ./internal/rating -run TestTheFoldIsOrderedByWhenMatchesEnded -count=50
 
   client:
     runs-on: ubuntu-latest
@@ -89,3 +120,14 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: test
         run: cargo test --locked
+
+      # The determinism check the Go engine used to carry: replaying the recorded 57-move
+      # game must produce the same fingerprint every time. One run is in the suite above;
+      # this repeats it, which is what the old `-count=50` did.
+      - name: conformance determinism x50
+        run: |
+          for i in $(seq 50); do
+            cargo test --locked -q -p uttt-rules --test conformance \
+              the_recorded_game_replays_to_the_go_fingerprint >/dev/null || exit 1
+          done
+          echo "50 replays, same fingerprint"
