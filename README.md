@@ -106,11 +106,12 @@ rotate the receipt key.
 
 ## Known limits, stated rather than hidden
 
-- **One engine instance.** Rivet's docs call that "to try it". Actor state is on a local
-  volume. The bunny.net bucket was verified for what the `s3` backend needs — nested paths,
-  a 40 MiB multipart upload read back byte-identical, listing, delete — but **presigned URLs
-  are refused (403)** by its S3 preview, so the switch stays a deliberate change rather than a
-  default, and actor state is not yet off the box.
+- **One engine instance.** Rivet's docs call that "to try it", and actor state is on a local
+  volume rather than in the bucket. The bunny.net storage zone was verified for everything the
+  engine's `s3` backend does — nested paths, a 40 MiB multipart upload read back
+  byte-identical, listing, delete; the engine never presigns a URL (its binary contains no
+  presign path), so the preview's refusal of presigned GETs costs nothing here. Moving state
+  off the box is a deployment step: copy the volume's objects, switch the env, play a match.
 - **Ratings trust the ledger.** A confirmed pair of signed receipts is believed; there is no
   proof the two players did not collude, and a match whose receipts are never published counts
   as unconfirmed.
