@@ -24,6 +24,7 @@ import (
 
 	"github.com/radiant-ware/uttt-atproto/internal/rating"
 	"github.com/radiant-ware/uttt-atproto/internal/receipt"
+	"github.com/radiant-ware/uttt-atproto/internal/store"
 	"github.com/radiant-ware/uttt-atproto/internal/throttle"
 )
 
@@ -32,6 +33,9 @@ import (
 type Source interface {
 	ResultsForActor(ctx context.Context, did string, limit int) ([]rating.Receipt, error)
 	AllResults(ctx context.Context) ([]rating.Receipt, error)
+	// Counts is what /metrics reports and /healthz checks: how big the index is and whether
+	// the tail is still moving.
+	Counts(ctx context.Context) (store.Counts, error)
 }
 
 // Scopes this client asks for. The game writes no records, so it needs no repo scope; what it
@@ -83,15 +87,18 @@ type Server struct {
 	// everything, which is what the tests and the tools want.
 	Tokens *throttle.Limiter
 	Reads  *throttle.Limiter
+	// metrics is this process's own counters; created by New.
+	metrics *counters
 }
 
 // New returns a server over src.
 func New(src Source) *Server {
 	return &Server{
-		src:    src,
-		now:    time.Now,
-		Tokens: throttle.New(6, 3),    // a player reloads a page or three; a script waits
-		Reads:  throttle.New(120, 40), // a page asks for three; a loop gets a hundred
+		src:     src,
+		now:     time.Now,
+		metrics: newCounters(),
+		Tokens:  throttle.New(6, 3),    // a player reloads a page or three; a script waits
+		Reads:   throttle.New(120, 40), // a page asks for three; a loop gets a hundred
 	}
 }
 
@@ -172,6 +179,13 @@ func (s *Server) metadata(path, scope string) ClientMetadata {
 
 // ServeHTTP routes the XRPC methods this service implements.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// One place counts every response, so no handler has to remember to.
+	rec := &statusRecorder{ResponseWriter: w}
+	s.serve(rec, r)
+	s.metrics.request(route(r.URL.Path), rec.code())
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -180,12 +194,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/receipt-key.json":
 		s.serveReceiptKey(w)
 	case r.URL.Path == "/healthz":
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok\n"))
+		s.healthz(w, r)
+	case r.URL.Path == "/metrics":
+		s.serveMetrics(w, r)
+	case r.URL.Path == "/.well-known/did.json":
+		s.serveDID(w)
 	case r.URL.Path == "/config.js":
 		s.serveConfig(w)
 	case r.URL.Path == "/api/rivet-token":
 		if ok, wait := s.Tokens.Allow(clientIP(r)); !ok {
+			s.metrics.throttledOnce()
 			throttleReply(w, wait)
 			return
 		}
@@ -198,6 +216,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(s.MetadataV2())
 	case strings.HasPrefix(r.URL.Path, "/xrpc/"):
 		if ok, wait := s.Reads.Allow(clientIP(r)); !ok {
+			s.metrics.throttledOnce()
 			throttleReply(w, wait)
 			return
 		}
@@ -299,6 +318,7 @@ func (s *Server) issueRivetToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "RivetRejected", "no token in the control plane's answer")
 		return
 	}
+	s.metrics.tokenIssued()
 	writeJSON(w, map[string]any{"token": issued.Token, "expiresTs": issued.ExpiresTS})
 }
 

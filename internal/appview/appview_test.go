@@ -13,12 +13,14 @@ import (
 
 	"github.com/radiant-ware/uttt-atproto/internal/rating"
 	"github.com/radiant-ware/uttt-atproto/internal/receipt"
+	"github.com/radiant-ware/uttt-atproto/internal/store"
 )
 
 // stubSource stands in for the database. The index itself is tested against Postgres in
 // internal/store; what the handlers need is a Source that answers the two questions they ask.
 type stubSource struct {
 	receipts []rating.Receipt
+	counts   store.Counts
 	err      error
 }
 
@@ -44,6 +46,13 @@ func (s *stubSource) ResultsForActor(_ context.Context, did string, _ int) ([]ra
 		}
 	}
 	return out, nil
+}
+
+func (s *stubSource) Counts(_ context.Context) (store.Counts, error) {
+	if s.err != nil {
+		return store.Counts{}, s.err
+	}
+	return s.counts, nil
 }
 
 func (s *stubSource) AllResults(_ context.Context) ([]rating.Receipt, error) {

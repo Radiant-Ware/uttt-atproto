@@ -205,3 +205,28 @@ func (s *Store) AllResults(ctx context.Context) ([]rating.Receipt, error) {
 	}
 	return scanReceipts(rows)
 }
+
+// Counts is what /metrics and /healthz report: how much the index holds and whether the tail
+// is still moving. One round trip, so a scrape cannot be slower than the slowest of them.
+type Counts struct {
+	Results       int64
+	Players       int64
+	CursorSeq     int64
+	CursorUpdated time.Time
+}
+
+// Counts reads the index's size and the tail's position.
+func (s *Store) Counts(ctx context.Context) (Counts, error) {
+	var c Counts
+	err := s.pool.QueryRow(ctx, `
+		select
+			(select count(*) from results),
+			(select count(*) from players),
+			coalesce((select seq from indexer_cursor where id = 'jetstream'), 0),
+			coalesce((select updated_at from indexer_cursor where id = 'jetstream'), to_timestamp(0))`,
+	).Scan(&c.Results, &c.Players, &c.CursorSeq, &c.CursorUpdated)
+	if err != nil {
+		return Counts{}, fmt.Errorf("store: counts: %w", err)
+	}
+	return c, nil
+}

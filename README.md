@@ -84,6 +84,19 @@ refused. A game ends on a macro line, or when all nine boards close without one.
 against the original by replaying a real 57-move game from the network to the byte-identical
 fingerprint (`testdata/spike-game.json`). The Go engine is gone; the fixture is the oracle.
 
+## Running it
+
+`/healthz` answers 503 if the database cannot be read or the Jetstream tail has been silent for
+a minute; `/metrics` is the Prometheus text format — request and response counters by route,
+token and throttle counters, and gauges for receipts, players, cursor position and cursor age.
+Neither reports a number it could not read: an unreadable index is an error line, not a zero.
+
+`/.well-known/did.json` publishes `did:web:uttt.wickd.xyz`: the `#uttt_game` service every
+service token names, and the `#k1` receipt key as a multikey. A receipt can be checked against
+an identity that resolves the way the rest of atproto does.
+
+A 90-second demo script is in **[DEMO.md](DEMO.md)**.
+
 ## Deploying
 
 One VPS: Postgres, a Rivet control plane, an actor node, the appview and the indexer, behind
@@ -94,7 +107,10 @@ rotate the receipt key.
 ## Known limits, stated rather than hidden
 
 - **One engine instance.** Rivet's docs call that "to try it". Actor state is on a local
-  volume; the S3 backend is configured but not switched on.
+  volume. The bunny.net bucket was verified for what the `s3` backend needs — nested paths,
+  a 40 MiB multipart upload read back byte-identical, listing, delete — but **presigned URLs
+  are refused (403)** by its S3 preview, so the switch stays a deliberate change rather than a
+  default, and actor state is not yet off the box.
 - **Ratings trust the ledger.** A confirmed pair of signed receipts is believed; there is no
   proof the two players did not collude, and a match whose receipts are never published counts
   as unconfirmed.
