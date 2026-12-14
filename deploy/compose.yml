@@ -88,13 +88,15 @@ services:
       RIVET__STORAGE__WRITE_TO_COLD_AFTER_MS: "5000"
       RIVET__STORAGE__STOP_TIMEOUT_MS: "6000"
       RIVET__STORAGE__STOP_TEARDOWN_MS: "2000"
-      # Objects on the local volume. The bunny.net bucket is *not* usable as this engine's
-      # object store: `object-store-canary` writes and reads fine, but the engine's own
-      # cluster bootstrap GET answers 403 SignatureDoesNotMatch every second, so it can never
-      # start against the bucket. Measured latency from this box to the `la` zone was also
-      # ~150ms median per object operation. Switch to a store that passes the canary AND the
-      # bootstrap — R2 or AWS S3 — not to this one.
-      RIVET__OBJECT_STORAGE__PRIMARY__FILE_SYSTEM__PATH: /var/lib/rivet/objects
+      # Object storage: Cloudflare R2. The engine's own cluster bootstrap is what decides
+      # this — bunny.net's S3 preview failed it with SignatureDoesNotMatch while every client
+      # test passed, so a bucket is only trusted here after a throwaway engine has booted
+      # against it. The volume below stays mounted, and FILE_SYSTEM__PATH is the rollback.
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__ENDPOINT: ${R2_ENDPOINT:?set R2_ENDPOINT in .env}
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__BUCKET: ${R2_BUCKET:?set R2_BUCKET in .env}
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__REGION: auto
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?set R2_ACCESS_KEY_ID in .env}
+      RIVET__OBJECT_STORAGE__PRIMARY__S3__SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:?set R2_SECRET_ACCESS_KEY in .env}
     volumes:
       - ./rivet/config:/etc/rivet:ro
       - rivet_log:/var/lib/rivet/log

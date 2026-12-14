@@ -89,6 +89,34 @@ Two endpoints are rate limited per client IP, in a token bucket: `/api/rivet-tok
 the appview listens on loopback and a client that sets its own header must not get a fresh
 bucket.
 
+## Object storage
+
+Actor state lives in Cloudflare R2 (`RIVET__OBJECT_STORAGE__PRIMARY__S3__*` in `.env`, region
+`auto`). The volume `uttt_rivet_objects` is still mounted and `FILE_SYSTEM__PATH` is the
+one-line rollback.
+
+**How to change it, and the test that decides.** A bucket is not usable because `mc` can write
+to it. Run a throwaway engine against it first — that is what bunny.net's S3 preview passed
+every client test and failed:
+
+```sh
+# alternate ports, its own topology file, and a probe prefix so live state is untouched
+docker run --rm --network host -v /tmp/probe-config:/etc/rivet:ro \
+  -e RIVET__AUTH__ADMIN_TOKEN=… -e RIVET__GUARD__PORT=7430 -e RIVET__API_PEER__PORT=7431 \
+  -e RIVET__METRICS__PORT=7432 -e RIVET__STORAGE__LOG_DIRECTORY=/var/lib/rivet/log \
+  -e RIVET__OBJECT_STORAGE__PRIMARY__S3__ENDPOINT=… -e …__BUCKET=… -e …__REGION=auto \
+  -e …__ACCESS_KEY_ID=… -e …__SECRET_ACCESS_KEY=… -e …__PREFIX=probe \
+  rivetdev/engine:latest --config /etc/rivet
+```
+
+It has to reach `storage services started` and a tablet at `phase=Serving`; on bunny it never
+left `cluster config bootstrap attempt failed` with `403 SignatureDoesNotMatch`.
+
+**Migrating an existing depot does not work.** Copying the volume's objects into the bucket
+boots, then hangs on `request_deadline_exceeded` because the depot names a worker identity the
+copied tree cannot produce. Start from an empty bucket and accept that in-flight actors are
+recreated; the durable record — receipts, ratings — is in the repositories and Postgres.
+
 ## Health
 
 ```sh

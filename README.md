@@ -106,15 +106,16 @@ rotate the receipt key.
 
 ## Known limits, stated rather than hidden
 
-- **One engine instance, and actor state on its disk.** Rivet's docs call one instance "to
-  try it". Moving the state into object storage was attempted against bunny.net's S3 preview
-  and failed for a specific reason worth recording: the bucket accepts everything a client
-  does — nested paths, a 40 MiB multipart upload read back byte-identical, listing, delete,
-  and the engine's own `object-store-canary` — but the engine's cluster bootstrap `GET`
-  comes back **403 `SignatureDoesNotMatch`** every second, so it can never start against it.
-  Measured latency from this box (Virginia) to the `la` zone was ~150 ms median per operation,
-  which would have been the second problem. A store that passes both — R2 or AWS S3 — is the
-  way to finish this, not another preview.
+- **One engine instance.** Rivet's docs call one instance "to try it". Actor state lives in
+  Cloudflare R2, so a lost disk is a lost cache rather than a lost game — verified by
+  restarting the node mid-match and reading the position back (a match's moves survive the
+  process that held them). The rule for choosing that store was learned the hard way: a
+  provider is only usable if an *engine* boots against it, not if a client can write to it.
+  bunny.net's S3 preview passed every client test and failed its cluster bootstrap with
+  `SignatureDoesNotMatch`; R2 passed in a two-minute throwaway. Actor state was lost once,
+  deliberately, when the bucket was cleared for the fresh depot — in-flight matches from the
+  previous backend do not migrate, because the depot carries a worker identity that a copied
+  tree cannot satisfy.
 - **Ratings trust the ledger.** A confirmed pair of signed receipts is believed; there is no
   proof the two players did not collude, and a match whose receipts are never published counts
   as unconfirmed.
