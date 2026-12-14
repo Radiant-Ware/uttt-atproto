@@ -5,24 +5,25 @@ import (
 	"testing"
 )
 
-// The fixtures are records this project really wrote to a PDS; if the structs
-// and the Lexicons drift, these fail.
-func TestMoveRoundTrip(t *testing.T) {
-	const raw = `{"$type":"net.radiantware.uttt.move","game":"at://did:plc:x/net.radiantware.uttt.game/3k",
-	"turn":1,"board":4,"cell":0,
-	"prev":{"uri":"at://did:plc:x/net.radiantware.uttt.move/3a","cid":"bafyreib"},
-	"createdAt":"2026-12-10T01:42:02.000Z"}`
-	var m Move
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+// The fixture is a receipt this project really wrote to a PDS; if the struct and the Lexicon
+// drift, this fails.
+func TestResultRoundTrip(t *testing.T) {
+	const raw = `{"$type":"net.radiantware.uttt.result","match":"m-1797211626999786092",
+	"opponent":"did:plc:ssv5o47s5g3ghfr6arnrna7n","role":"X","outcome":"oWins","moves":2,
+	"transcript":"817f37ba77a7e6defb80721814f806485d996b855fb526cfe366a148a0b41bb5",
+	"signature":"k1.VLdE1EX20i4OwNSp5CNK0s7haMrdRO-nViNf9ZKpsMavdYL5yorj17sM7Vf2VpESazegzp2Q0x-wKUnHgQv-Cg",
+	"endedAt":"2026-12-14T01:27:09.068Z"}`
+	var r Result
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if m.Type != NSIDMove || m.Turn != 1 || m.Board != 4 || m.Cell != 0 {
-		t.Fatalf("decoded %+v", m)
+	if r.Type != NSIDResult || r.Match != "m-1797211626999786092" || r.Role != "X" {
+		t.Fatalf("decoded %+v", r)
 	}
-	if m.Prev == nil || m.Prev.CID != "bafyreib" {
-		t.Fatalf("prev decoded as %+v", m.Prev)
+	if r.Moves != 2 || len(r.Transcript) != 64 || r.Signature == "" {
+		t.Fatalf("decoded %+v", r)
 	}
-	out, err := json.Marshal(m)
+	out, err := json.Marshal(r)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -30,38 +31,28 @@ func TestMoveRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(out, &back); err != nil {
 		t.Fatalf("re-unmarshal: %v", err)
 	}
-	for _, k := range []string{"$type", "game", "turn", "board", "cell", "prev", "createdAt"} {
+	for _, k := range []string{"$type", "match", "opponent", "role", "outcome", "moves",
+		"transcript", "signature", "endedAt"} {
 		if _, ok := back[k]; !ok {
 			t.Errorf("round trip lost %q: %s", k, out)
 		}
 	}
 }
 
-func TestMoveWithoutPrevOmitsIt(t *testing.T) {
-	m := Move{Game: "at://g", Turn: 0, Board: 4, Cell: 4, CreatedAt: "2026-12-10T00:00:00Z"}
-	b, err := json.Marshal(m)
+func TestAnUnsignedReceiptOmitsTheSignature(t *testing.T) {
+	// Records written before signing existed have no signature, and a round trip must not
+	// invent one — an empty signature is exactly what makes them unverifiable.
+	r := Result{Type: NSIDResult, Match: "m-1", Opponent: "did:plc:o", Role: "O",
+		Outcome: "draw", Moves: 81, Transcript: "ab", EndedAt: "2026-12-14T00:00:00.000Z"}
+	out, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var back map[string]any
-	if err := json.Unmarshal(b, &back); err != nil {
+	if err := json.Unmarshal(out, &back); err != nil {
 		t.Fatal(err)
 	}
-	if _, present := back["prev"]; present {
-		t.Errorf("turn 0 must not carry prev: %s", b)
-	}
-}
-
-func TestGameRoundTrip(t *testing.T) {
-	const raw = `{"$type":"net.radiantware.uttt.game","opponent":"did:plc:y","createdAt":"2026-12-10T01:42:00.000Z"}`
-	var g Game
-	if err := json.Unmarshal([]byte(raw), &g); err != nil {
-		t.Fatal(err)
-	}
-	if g.Opponent != "did:plc:y" || g.Type != NSIDGame {
-		t.Fatalf("decoded %+v", g)
-	}
-	if _, err := json.Marshal(g); err != nil {
-		t.Fatal(err)
+	if _, ok := back["signature"]; ok {
+		t.Errorf("an empty signature was serialised: %s", out)
 	}
 }

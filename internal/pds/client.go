@@ -130,20 +130,6 @@ type Ref struct {
 	ValidationStatus string `json:"validationStatus"`
 }
 
-// CreateRecord writes a record with a server-generated TID as its key.
-func (c *Client) CreateRecord(a *Account, collection string, record any) (Ref, error) {
-	var out Ref
-	err := c.Do(http.MethodPost, "/xrpc/com.atproto.repo.createRecord", a.Token,
-		map[string]any{"repo": a.DID, "collection": collection, "record": record}, &out)
-	if err != nil {
-		return out, fmt.Errorf("createRecord %s: %w", collection, err)
-	}
-	if out.URI == "" || out.CID == "" {
-		return out, errors.New("createRecord returned an empty uri or cid")
-	}
-	return out, nil
-}
-
 // PutRecord writes a record at a chosen key, which is what Lexicon publishing
 // needs: the record key is the NSID, not a TID.
 func (c *Client) PutRecord(a *Account, collection, rkey string, record any) (Ref, error) {

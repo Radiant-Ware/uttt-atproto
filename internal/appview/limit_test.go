@@ -21,7 +21,7 @@ func hit(t *testing.T, srv *Server, path, remote, forwarded string) *httptest.Re
 }
 
 func TestTheTokenEndpointStopsAfterItsBurst(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	var last *httptest.ResponseRecorder
 	for i := 0; i < 4; i++ {
 		last = hit(t, srv, "/api/rivet-token", "127.0.0.1:5000", "203.0.113.7")
@@ -39,7 +39,7 @@ func TestTheTokenEndpointStopsAfterItsBurst(t *testing.T) {
 }
 
 func TestTheForwardedAddressIsTheClientNotTheFirstHeaderValue(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	// Caddy appends the real client to whatever the request carried. A client that sends its
 	// own X-Forwarded-For must not get a fresh bucket by changing it.
 	for i := 0; i < 3; i++ {
@@ -57,7 +57,7 @@ func TestTheForwardedAddressIsTheClientNotTheFirstHeaderValue(t *testing.T) {
 }
 
 func TestTheReadQueriesAreLimitedToo(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	srv.Reads = throttle.New(60, 2)
 	var last *httptest.ResponseRecorder
 	for i := 0; i < 3; i++ {

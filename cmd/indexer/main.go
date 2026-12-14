@@ -27,7 +27,7 @@ func main() {
 	var (
 		dbURL    = flag.String("db", os.Getenv("DATABASE_URL"), "Postgres URL")
 		host     = flag.String("jetstream", "wss://jetstream.us-east.bsky.network", "Jetstream host")
-		pdsURL   = flag.String("pds", "https://pds.wickd.xyz", "PDS to backfill from and to resolve game records")
+		pdsURL   = flag.String("pds", "https://pds.wickd.xyz", "PDS to backfill from")
 		dids     = flag.String("dids", "", "comma-separated DIDs to start from, in addition to the players table")
 		mode     = flag.String("mode", "both", "backfill, tail, or both")
 		quitOnce = flag.Bool("once", false, "backfill and exit (no tail)")
@@ -62,119 +62,13 @@ func main() {
 		}
 	}
 
-	if err := tail(ctx, st, client, *host); err != nil && !errors.Is(err, context.Canceled) {
+	if err := tail(ctx, st, *host); err != nil && !errors.Is(err, context.Canceled) {
 		die("tail: %v", err)
 	}
 }
 
-// backfill reads both collections from every followed repository. A move can name a game
-// this index has not seen, so the game record is fetched from its repository on the spot
-// rather than waiting for the stream to mention it again.
-func backfill(ctx context.Context, st *store.Store, client *pds.Client) error {
-	players, err := st.Players(ctx)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("backfill: %d players\n", len(players))
-	var games, moves, results int
-	for _, did := range players {
-		gameRecords, err := client.ListRecords(did, feed.CollectionGame)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "backfill %s games: %v\n", did, err)
-		}
-		for _, r := range gameRecords {
-			var g lexicon.Game
-			if err := json.Unmarshal(r.Value, &g); err != nil {
-				fmt.Fprintf(os.Stderr, "backfill %s: bad game %s: %v\n", did, r.URI, err)
-				continue
-			}
-			if _, err := st.PutGame(ctx, r.URI, r.CID, g); err != nil {
-				return err
-			}
-			if err := st.AddPlayer(ctx, g.Opponent); err != nil {
-				return err
-			}
-			games++
-		}
-
-		moveRecords, err := client.ListRecords(did, feed.CollectionMove)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "backfill %s moves: %v\n", did, err)
-		}
-		for _, r := range moveRecords {
-			var m lexicon.Move
-			if err := json.Unmarshal(r.Value, &m); err != nil {
-				fmt.Fprintf(os.Stderr, "backfill %s: bad move %s: %v\n", did, r.URI, err)
-				continue
-			}
-			if err := ensureGame(ctx, st, client, m.Game); err != nil {
-				fmt.Fprintf(os.Stderr, "backfill %s: %v\n", did, err)
-				continue
-			}
-			if _, err := st.PutMove(ctx, r.URI, r.CID, m); err != nil {
-				return err
-			}
-			moves++
-		}
-
-		// Receipts are written by a player into their own repository, so they are found by
-		// reading repositories — the same pass, not a separate one.
-		resultRecords, err := client.ListRecords(did, feed.CollectionResult)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "backfill %s results: %v\n", did, err)
-		}
-		for _, r := range resultRecords {
-			var res lexicon.Result
-			if err := json.Unmarshal(r.Value, &res); err != nil {
-				fmt.Fprintf(os.Stderr, "backfill %s: bad result %s: %v\n", did, r.URI, err)
-				continue
-			}
-			if _, err := st.PutResult(ctx, r.URI, r.CID, res); err != nil {
-				return err
-			}
-			if err := st.AddPlayer(ctx, res.Opponent); err != nil {
-				return err
-			}
-			results++
-		}
-	}
-	fmt.Printf("backfill: indexed %d games, %d moves and %d results\n", games, moves, results)
-	return nil
-}
-
-// ensureGame makes sure a move's game has a row, fetching the record if the index has
-// never seen it.
-func ensureGame(ctx context.Context, st *store.Store, client *pds.Client, gameURI string) error {
-	if gameURI == "" {
-		return errors.New("move has no game uri")
-	}
-	if _, err := st.Game(ctx, gameURI); err == nil {
-		return nil
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	repo, collection, rkey, err := splitATURI(gameURI)
-	if err != nil {
-		return err
-	}
-	rec, err := client.GetRecord(repo, collection, rkey)
-	if err != nil {
-		return fmt.Errorf("game %s: %w", gameURI, err)
-	}
-	var g lexicon.Game
-	if err := json.Unmarshal(rec.Value, &g); err != nil {
-		return fmt.Errorf("game %s: %w", gameURI, err)
-	}
-	if _, err := st.PutGame(ctx, rec.URI, rec.CID, g); err != nil {
-		return err
-	}
-	return st.AddPlayer(ctx, repo)
-}
-
-// tail follows the live stream, reconnecting with the stored cursor. The cursor is
-// inclusive, so a reconnect delivers the last event again; the at-uri keys make that
-// harmless.
-func tail(ctx context.Context, st *store.Store, client *pds.Client, host string) error {
+// tail follows the live stream, resuming from the stored cursor.
+func tail(ctx context.Context, st *store.Store, host string) error {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		cursor, _, err := st.Cursor(ctx, "jetstream")
@@ -203,9 +97,9 @@ func tail(ctx context.Context, st *store.Store, client *pds.Client, host string)
 		}
 		fmt.Printf("tail: connected at cursor %d\n", cursor)
 		backoff = time.Second
-		// A cancelled context must reach a blocked ReadMessage: closing the socket is
-		// the only way to unblock it, and without this a SIGTERM leaves the indexer
-		// hanging with an open connection.
+		// A cancelled context must reach a blocked ReadMessage: closing the socket is the only
+		// way to unblock it, and without this a SIGTERM leaves the indexer hanging with an open
+		// connection.
 		stop := make(chan struct{})
 		go func() {
 			select {
@@ -214,7 +108,7 @@ func tail(ctx context.Context, st *store.Store, client *pds.Client, host string)
 			case <-stop:
 			}
 		}()
-		n, err := pump(ctx, st, client, conn)
+		n, err := pump(ctx, st, conn)
 		close(stop)
 		conn.Close()
 		fmt.Printf("tail: %d events, then %v\n", n, err)
@@ -222,7 +116,7 @@ func tail(ctx context.Context, st *store.Store, client *pds.Client, host string)
 	return ctx.Err()
 }
 
-func pump(ctx context.Context, st *store.Store, client *pds.Client, conn *websocket.Conn) (int, error) {
+func pump(ctx context.Context, st *store.Store, conn *websocket.Conn) (int, error) {
 	count := 0
 	for ctx.Err() == nil {
 		_, frame, err := conn.ReadMessage()
@@ -246,7 +140,7 @@ func pump(ctx context.Context, st *store.Store, client *pds.Client, conn *websoc
 			handleAccount(ctx, st, env.Payload)
 			continue
 		}
-		if err := apply(ctx, st, client, ev); err != nil {
+		if err := apply(ctx, st, ev); err != nil {
 			fmt.Fprintf(os.Stderr, "tail: %s: %v\n", ev.Key(), err)
 		}
 		if ev.Seq > 0 {
@@ -259,7 +153,43 @@ func pump(ctx context.Context, st *store.Store, client *pds.Client, conn *websoc
 	return count, ctx.Err()
 }
 
-func apply(ctx context.Context, st *store.Store, client *pds.Client, ev feed.Event) error {
+// backfill reads every followed repository's receipts.
+func backfill(ctx context.Context, st *store.Store, client *pds.Client) error {
+	players, err := st.Players(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("backfill: %d players\n", len(players))
+	var results int
+	for _, did := range players {
+		// Receipts are written by a player into their own repository, so they are found by
+		// reading repositories.
+		records, err := client.ListRecords(did, feed.CollectionResult)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "backfill %s results: %v\n", did, err)
+		}
+		for _, r := range records {
+			var res lexicon.Result
+			if err := json.Unmarshal(r.Value, &res); err != nil {
+				fmt.Fprintf(os.Stderr, "backfill %s: bad result %s: %v\n", did, r.URI, err)
+				continue
+			}
+			if _, err := st.PutResult(ctx, r.URI, r.CID, res); err != nil {
+				return err
+			}
+			if err := st.AddPlayer(ctx, res.Opponent); err != nil {
+				return err
+			}
+			results++
+		}
+	}
+	fmt.Printf("backfill: indexed %d results\n", results)
+	return nil
+}
+
+// apply writes one commit from the stream. Everything is keyed on the record's AT-URI, so
+// at-least-once delivery changes nothing.
+func apply(ctx context.Context, st *store.Store, ev feed.Event) error {
 	if !feed.Wanted(ev.Collection) {
 		return nil
 	}
@@ -268,49 +198,19 @@ func apply(ctx context.Context, st *store.Store, client *pds.Client, ev feed.Eve
 	}
 	switch ev.Operation {
 	case "create", "update":
-		switch ev.Collection {
-		case feed.CollectionGame:
-			var g lexicon.Game
-			if err := json.Unmarshal(ev.Record, &g); err != nil {
-				return fmt.Errorf("game record: %w", err)
-			}
-			if _, err := st.PutGame(ctx, ev.Key(), ev.CID, g); err != nil {
-				return err
-			}
-			return st.AddPlayer(ctx, g.Opponent)
-		case feed.CollectionMove:
-			var m lexicon.Move
-			if err := json.Unmarshal(ev.Record, &m); err != nil {
-				return fmt.Errorf("move record: %w", err)
-			}
-			if err := ensureGame(ctx, st, client, m.Game); err != nil {
-				return err
-			}
-			_, err := st.PutMove(ctx, ev.Key(), ev.CID, m)
-			return err
-		case feed.CollectionResult:
-			var r lexicon.Result
-			if err := json.Unmarshal(ev.Record, &r); err != nil {
-				return fmt.Errorf("result record: %w", err)
-			}
-			// The opponent is a participant of the match even if they never published a
-			// receipt, and backfill reads repositories, not matches.
-			if err := st.AddPlayer(ctx, r.Opponent); err != nil {
-				return err
-			}
-			_, err := st.PutResult(ctx, ev.Key(), ev.CID, r)
+		var r lexicon.Result
+		if err := json.Unmarshal(ev.Record, &r); err != nil {
+			return fmt.Errorf("result record: %w", err)
+		}
+		// The opponent is a participant of the match even if they never published a receipt,
+		// and backfill reads repositories rather than matches.
+		if err := st.AddPlayer(ctx, r.Opponent); err != nil {
 			return err
 		}
+		_, err := st.PutResult(ctx, ev.Key(), ev.CID, r)
+		return err
 	case "delete":
-		if ev.Collection == feed.CollectionMove {
-			return st.DeleteMove(ctx, ev.Key())
-		}
-		if ev.Collection == feed.CollectionGame {
-			return st.DeleteGame(ctx, ev.Key())
-		}
-		if ev.Collection == feed.CollectionResult {
-			return st.DeleteResult(ctx, ev.Key())
-		}
+		return st.DeleteResult(ctx, ev.Key())
 	}
 	return nil
 }

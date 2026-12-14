@@ -53,17 +53,6 @@ func TestListRecordsFollowsCursor(t *testing.T) {
 	}
 }
 
-func TestCreateRecordRejectsEmptyRef(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"uri":"","cid":""}`))
-	}))
-	defer srv.Close()
-	_, err := New(srv.URL).CreateRecord(&Account{DID: "did:plc:x", Token: "t"}, "c", map[string]any{})
-	if err == nil {
-		t.Fatal("empty uri/cid accepted")
-	}
-}
-
 func TestPutRecordSendsExplicitRkey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any

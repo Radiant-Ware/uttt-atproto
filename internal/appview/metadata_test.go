@@ -11,7 +11,7 @@ import (
 )
 
 func TestClientMetadata(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	srv.PublicURL = "https://uttt.wickd.xyz"
 	rec, body := call(t, srv, "/client-metadata.json", nil)
 	if rec.Code != http.StatusOK {
@@ -47,7 +47,7 @@ func TestClientMetadata(t *testing.T) {
 }
 
 func TestClientMetadataV2AddsOnlyTheReceiptScope(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	srv.PublicURL = "https://uttt.wickd.xyz"
 	rec, body := call(t, srv, "/oauth/v2/client-metadata.json", nil)
 	if rec.Code != http.StatusOK {
@@ -86,7 +86,7 @@ func TestServeClientAndCallbackFallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("console.log(1)"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	srv.WebDir = dir
 
 	for _, path := range []string{"/", "/app.js", "/oauth/callback", "/some/route"} {
@@ -107,7 +107,7 @@ func TestServeClientAndCallbackFallback(t *testing.T) {
 		t.Fatalf("POST /: %d", rec.Code)
 	}
 	// With no client built, the root is a 404 rather than an empty page.
-	bare := server(t, newFixture(t, nil))
+	bare := server(t, newStub(t, nil))
 	rec = httptest.NewRecorder()
 	bare.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusNotFound {
@@ -116,7 +116,7 @@ func TestServeClientAndCallbackFallback(t *testing.T) {
 }
 
 func TestMetadataIsValidJSONWithNoHTML(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	srv.PublicURL = "https://example.test"
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/client-metadata.json", nil))

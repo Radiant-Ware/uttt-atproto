@@ -22,7 +22,7 @@ func TestIssueRivetToken(t *testing.T) {
 	}))
 	defer engine.Close()
 
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	srv.Rivet = &Rivet{API: engine.URL, AdminToken: "admin-secret", Namespace: "default", Duration: 900}
 
 	rec := httptest.NewRecorder()
@@ -55,7 +55,7 @@ func TestIssueRivetToken(t *testing.T) {
 }
 
 func TestIssueRivetTokenNotConfigured(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/rivet-token", nil))
 	if rec.Code != http.StatusServiceUnavailable {
@@ -74,7 +74,7 @@ func TestIssueRivetTokenSurfacesEngineRefusal(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"forbidden"}`))
 	}))
 	defer engine.Close()
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	srv.Rivet = &Rivet{API: engine.URL, AdminToken: "admin"}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/rivet-token", nil))
@@ -87,7 +87,7 @@ func TestIssueRivetTokenSurfacesEngineRefusal(t *testing.T) {
 }
 
 func TestConfigIsScriptWithNoSecrets(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	srv.PublicURL = "https://uttt.wickd.xyz"
 	srv.Rivet = &Rivet{PublicURL: "https://rivet.wickd.xyz", AdminToken: "admin-secret"}
 	rec := httptest.NewRecorder()

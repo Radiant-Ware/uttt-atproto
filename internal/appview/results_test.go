@@ -44,9 +44,9 @@ func aReceipt(author, match, opponent, role, outcome, transcript string, moves, 
 
 // withReceipts is the fixture plus a small history: one agreed match, one that only Alice
 // published, and one the two sides disagree about.
-func withReceipts(t *testing.T) *fixtureSource {
+func withReceipts(t *testing.T) *stubSource {
 	t.Helper()
-	return newFixture(t, func(s *fixtureSource) {
+	return newStub(t, func(s *stubSource) {
 		s.receipts = []rating.Receipt{
 			aReceipt(alice, "m1", bob, "X", "xWins", "h1", 7, 10),
 			aReceipt(bob, "m1", alice, "O", "xWins", "h1", 7, 11),
@@ -139,7 +139,7 @@ func TestGetProfileCountsOnlyWhatItBelieves(t *testing.T) {
 }
 
 func TestGetProfileOfAPlayerWithNoReceipts(t *testing.T) {
-	rec, body := call(t, server(t, newFixture(t, nil)), "/xrpc/net.radiantware.uttt.getProfile",
+	rec, body := call(t, server(t, newStub(t, nil)), "/xrpc/net.radiantware.uttt.getProfile",
 		map[string]string{"actor": alice})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d", rec.Code)
@@ -181,7 +181,7 @@ func TestGetLeaderboardHonoursLimit(t *testing.T) {
 // The fixture's old chain queries and the new receipt queries share one source; a server
 // whose source has no receipts must still answer, not panic.
 func TestReceiptQueriesOnAnEmptyIndex(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	for _, path := range []string{
 		"/xrpc/net.radiantware.uttt.getResults?actor=" + alice,
 		"/xrpc/net.radiantware.uttt.getLeaderboard",
@@ -198,7 +198,7 @@ var _ = context.Background
 func TestAnUnsignedReceiptIsFlaggedAndRatedByNobody(t *testing.T) {
 	// Exactly the forgery: a hand-written record claiming a win against a player who never
 	// played. No signature means no evidence, so it cannot confirm itself.
-	srv := server(t, newFixture(t, func(s *fixtureSource) {
+	srv := server(t, newStub(t, func(s *stubSource) {
 		s.receipts = []rating.Receipt{{
 			URI: "at://" + alice + "/net.radiantware.uttt.result/m-fake", CID: "bafyfake",
 			Author: alice, Match: "m-fake", Opponent: bob, Role: "X", Outcome: "xWins",
@@ -222,7 +222,7 @@ func TestAnUnsignedReceiptIsFlaggedAndRatedByNobody(t *testing.T) {
 }
 
 func TestTheReceiptKeyIsPublished(t *testing.T) {
-	srv := server(t, newFixture(t, nil))
+	srv := server(t, newStub(t, nil))
 	rec, body := call(t, srv, "/receipt-key.json", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d", rec.Code)
@@ -239,7 +239,7 @@ func TestTheReceiptKeyIsPublished(t *testing.T) {
 		t.Errorf("published key %v does not match the key the server verifies with", first)
 	}
 	// With no key configured the endpoint says so rather than publishing an empty one.
-	bare := newFixture(t, nil)
+	bare := newStub(t, nil)
 	s := New(bare)
 	s.now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
 	rec, _ = call(t, s, "/receipt-key.json", nil)

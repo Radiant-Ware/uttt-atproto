@@ -1,11 +1,11 @@
 {
   "lexicon": 1,
   "id": "net.radiantware.uttt.move",
-  "description": "One move in one game. Written by whichever player made it, in their own repository, citing the previous move's CID.",
+  "description": "RETIRED (2026-12-14). Moves are decided by the match actor now, so nothing writes or reads a move record. The receipt (`net.radiantware.uttt.result`) is what a match leaves behind. Records already on the network stay valid forever, which is why this schema is annotated rather than withdrawn.",
   "defs": {
     "main": {
       "type": "record",
-      "description": "A move. The repository owner is the author; turn parity must agree with who is on turn.",
+      "description": "RETIRED (2026-12-14). Moves are decided by the match actor now, so nothing writes or reads a move record. The receipt (`net.radiantware.uttt.result`) is what a match leaves behind. Records already on the network stay valid forever, which is why this schema is annotated rather than withdrawn.",
       "key": "tid",
       "record": {
         "type": "object",
