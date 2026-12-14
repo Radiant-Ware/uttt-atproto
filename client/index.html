@@ -11,7 +11,7 @@
 <body>
   <header>
     <h1><a href="/">Ultimate Tic-Tac-Toe</a></h1>
-    <p class="tagline">Sign in with your atproto account. The game is decided by a server; your identity is your DID.</p>
+    <p class="tagline">Sign in with your Bluesky or atproto account. The game is decided by a server.</p>
     <div id="who" class="who"></div>
   </header>
 
@@ -24,7 +24,6 @@
         <input id="handle" name="handle" placeholder="you.bsky.social" autocomplete="username" required>
         <button type="submit">Sign in</button>
       </form>
-      <p class="hint">Signing in asks for your atproto identity and nothing else: no repository writes.</p>
     </section>
 
     <section id="lobby" hidden>
@@ -59,10 +58,6 @@
       <ol class="rows" id="leaderboard-rows"></ol>
     </section>
   </main>
-
-  <footer>
-    <p>RULESET-1: a won or full sub-board is closed, and being sent to one is a free move.</p>
-  </footer>
 
   <script src="/config.js"></script>
   <script type="module" src="/app.js"></script>
