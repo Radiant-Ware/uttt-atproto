@@ -20,7 +20,10 @@ use uttt_rules as rules;
 
 use crate::state::Match as MatchState;
 
-pub use crate::queue::{Enqueue, Leave, Matched, QueueActor};
+pub use crate::queue::{
+    Accept, Challenge, ChallengeStatus, Challenged, Declined, Enqueue, Invitation, Leave, Matched,
+    Pending, QueueActor, Status,
+};
 
 /// Create input: the match id and the two DIDs. Known before the first connection, so the
 /// actor can refuse anyone who is not in the match, and so a receipt can be signed over the

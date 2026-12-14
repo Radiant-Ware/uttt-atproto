@@ -90,10 +90,6 @@ let inFlight: { turn: number; board: number; cell: number } | null = null
 // every render — a name is a nicety and must not become a request loop.
 const names = new Map<string, ProfileName>()
 const askedForName = new Set<string>()
-// Login typeahead: what came back, which row the keyboard is on, and the pending fetch.
-let suggestions: Suggestion[] = []
-let suggestionIndex = -1
-let suggestTimer: number | null = null
 
 async function boot(): Promise<void> {
   // The engine client is created when a game starts: it needs a token that is minted per
@@ -123,11 +119,17 @@ async function boot(): Promise<void> {
   void flushOutbox()
   void refreshCommunity()
   el<HTMLFormElement>('sign-in').addEventListener('submit', onSignIn)
-  const handle = el<HTMLInputElement>('handle')
-  handle.addEventListener('input', onHandleInput)
-  handle.addEventListener('keydown', onHandleKeydown)
-  // Leaving the field closes the list, but not before a mousedown on a row has been handled.
-  handle.addEventListener('blur', () => window.setTimeout(hideSuggestions, 120))
+  // Picking an account on the login page means signing in as it.
+  attachTypeahead('handle', 'handle-suggestions', () => {
+    el<HTMLFormElement>('sign-in').requestSubmit()
+  })
+  el<HTMLFormElement>('challenge-form').addEventListener('submit', onChallenge)
+  // Picking an account in the challenge form means challenging it.
+  attachTypeahead('challenge-handle', 'challenge-suggestions', (s) => {
+    el<HTMLInputElement>('challenge-handle').value = s.handle
+    el<HTMLFormElement>('challenge-form').requestSubmit()
+  })
+  if (me) void ensureQueue().catch(() => undefined)
   el('resume').addEventListener('click', () => {
     if (!resumable) return
     el('resume').setAttribute('disabled', 'true')
@@ -141,6 +143,7 @@ async function boot(): Promise<void> {
         render()
       })
   })
+  el('withdraw').addEventListener('click', () => void withdrawChallenge())
   el('start').addEventListener('click', () => {
     startPlaying().catch((err: unknown) => showNotice(`Could not start a game: ${message(err)}`))
   })
@@ -153,122 +156,112 @@ function looksLikeDID(value: string): boolean {
   return /^did:[a-z]+:/i.test(value)
 }
 
-function hideSuggestions(): void {
-  suggestions = []
-  suggestionIndex = -1
-  const list = el('handle-suggestions')
-  list.hidden = true
-  list.textContent = ''
-  el('handle').setAttribute('aria-expanded', 'false')
-}
+/// Bind a typeahead to one input and one list. Both places that ask for an account — signing
+/// in, and challenging somebody — want the same behaviour, so it lives in one function.
+function attachTypeahead(inputId: string, listId: string, choose: (s: Suggestion) => void): void {
+  const input = el<HTMLInputElement>(inputId)
+  const list = el<HTMLUListElement>(listId)
+  let items: Suggestion[] = []
+  let active = -1
+  let timer: number | null = null
 
-function renderSuggestions(): void {
-  const list = el('handle-suggestions')
-  list.textContent = ''
-  if (suggestions.length === 0) {
-    hideSuggestions()
-    return
+  const hide = (): void => {
+    items = []
+    active = -1
+    list.hidden = true
+    list.textContent = ''
+    input.setAttribute('aria-expanded', 'false')
   }
-  suggestions.forEach((s, i) => {
-    const li = document.createElement('li')
-    li.id = `handle-suggestion-${i}`
-    li.setAttribute('role', 'option')
-    li.setAttribute('aria-selected', i === suggestionIndex ? 'true' : 'false')
-    const handle = document.createElement('span')
-    handle.className = 'handle'
-    handle.textContent = s.handle
-    li.append(handle)
-    if (s.displayName) {
-      const name = document.createElement('span')
-      name.className = 'name'
-      name.textContent = s.displayName
-      li.append(name)
+
+  const render = (): void => {
+    list.textContent = ''
+    if (items.length === 0) {
+      hide()
+      return
     }
-    // mousedown, not click: the input's blur fires first and would take the row away.
-    li.addEventListener('mousedown', (ev) => {
-      ev.preventDefault()
-      pickSuggestion(i)
+    items.forEach((s, i) => {
+      const li = document.createElement('li')
+      li.id = `${listId}-${i}`
+      li.setAttribute('role', 'option')
+      li.setAttribute('aria-selected', i === active ? 'true' : 'false')
+      const handle = document.createElement('span')
+      handle.className = 'handle'
+      handle.textContent = s.handle
+      li.append(handle)
+      if (s.displayName) {
+        const name = document.createElement('span')
+        name.className = 'name'
+        name.textContent = s.displayName
+        li.append(name)
+      }
+      // mousedown, not click: the input's blur fires first and would take the row away.
+      li.addEventListener('mousedown', (ev) => {
+        ev.preventDefault()
+        input.value = s.handle
+        hide()
+        choose(s)
+      })
+      list.append(li)
     })
-    list.append(li)
+    list.hidden = false
+    input.setAttribute('aria-expanded', 'true')
+    const current = document.getElementById(`${listId}-${active}`)
+    if (current) current.scrollIntoView({ block: 'nearest' })
+  }
+
+  const fetchFor = async (query: string): Promise<void> => {
+    try {
+      const res = await fetch(`/api/handle-suggest?q=${encodeURIComponent(query)}`)
+      if (!res.ok) return hide()
+      const body = (await res.json()) as { actors?: Suggestion[] }
+      // The answer may arrive after more typing; only show it if it still matches.
+      if (input.value.trim() !== query || looksLikeDID(query)) return hide()
+      items = body.actors ?? []
+      active = -1
+      render()
+    } catch {
+      // Suggestions are a convenience; a failure is silence, not an error message.
+      hide()
+    }
+  }
+
+  input.addEventListener('input', () => {
+    const value = input.value.trim()
+    if (timer !== null) window.clearTimeout(timer)
+    if (value.length < 2 || looksLikeDID(value)) return hide()
+    timer = window.setTimeout(() => void fetchFor(value), 180)
   })
-  list.hidden = false
-  el('handle').setAttribute('aria-expanded', 'true')
-  const active = document.getElementById(`handle-suggestion-${suggestionIndex}`)
-  if (active) active.scrollIntoView({ block: 'nearest' })
-}
-
-async function requestSuggestions(query: string): Promise<void> {
-  try {
-    const res = await fetch(`/api/handle-suggest?q=${encodeURIComponent(query)}`)
-    if (!res.ok) {
-      hideSuggestions()
+  input.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (ev.key === 'ArrowDown' && items.length > 0) {
+      ev.preventDefault()
+      active = (active + 1) % items.length
+      render()
       return
     }
-    const body = (await res.json()) as { actors?: Suggestion[] }
-    // The answer may arrive after more typing; only show it if it still matches.
-    const current = el<HTMLInputElement>('handle').value.trim()
-    if (current !== query || looksLikeDID(current)) {
-      hideSuggestions()
+    if (ev.key === 'ArrowUp' && items.length > 0) {
+      ev.preventDefault()
+      active = (active - 1 + items.length) % items.length
+      render()
       return
     }
-    suggestions = body.actors ?? []
-    suggestionIndex = -1
-    renderSuggestions()
-  } catch {
-    // Suggestions are a convenience; a failure is silence, not an error message.
-    hideSuggestions()
-  }
-}
-
-function onHandleInput(): void {
-  const value = el<HTMLInputElement>('handle').value.trim()
-  if (suggestTimer !== null) window.clearTimeout(suggestTimer)
-  if (value.length < 2 || looksLikeDID(value)) {
-    hideSuggestions()
-    return
-  }
-  suggestTimer = window.setTimeout(() => void requestSuggestions(value), 180)
-}
-
-/// Choosing a row fills the field and signs in: the point of a suggestion is one click.
-function pickSuggestion(i: number): void {
-  const choice = suggestions[i]
-  if (!choice) return
-  el<HTMLInputElement>('handle').value = choice.handle
-  hideSuggestions()
-  el<HTMLFormElement>('sign-in').requestSubmit()
-}
-
-function moveSuggestion(delta: number): void {
-  if (suggestions.length === 0) return
-  suggestionIndex = (suggestionIndex + delta + suggestions.length) % suggestions.length
-  renderSuggestions()
-}
-
-function onHandleKeydown(ev: KeyboardEvent): void {
-  if (ev.key === 'ArrowDown') {
-    ev.preventDefault()
-    moveSuggestion(suggestionIndex < 0 ? 1 : 1)
-    return
-  }
-  if (ev.key === 'ArrowUp') {
-    ev.preventDefault()
-    moveSuggestion(-1)
-    return
-  }
-  if (ev.key === 'Escape') {
-    hideSuggestions()
-    return
-  }
-  if (ev.key === 'Enter' && suggestionIndex >= 0) {
-    ev.preventDefault()
-    pickSuggestion(suggestionIndex)
-  }
+    if (ev.key === 'Escape') return hide()
+    const chosen = active >= 0 ? items[active] : undefined
+    if (ev.key === 'Enter' && chosen) {
+      ev.preventDefault()
+      input.value = chosen.handle
+      hide()
+      choose(chosen)
+    }
+  })
+  // Leaving the field closes the list, but not before a mousedown on a row has been handled.
+  input.addEventListener('blur', () => window.setTimeout(hide, 120))
+  input.addEventListener('focus', () => {
+    if (items.length > 0) render()
+  })
 }
 
 async function onSignIn(ev: Event): Promise<void> {
   ev.preventDefault()
-  hideSuggestions()
   const handle = el<HTMLInputElement>('handle').value.trim()
   if (!handle) return
   try {
@@ -288,6 +281,153 @@ async function signOut(): Promise<void> {
   }
 }
 
+/// One invitation, as this player sees it in the lobby.
+type Invitation = { id: string; from: string }
+let invitations: Invitation[] = []
+// The invitation this player is waiting on, so the lobby can say who it is for and offer to
+// withdraw it.
+let sentChallenge: { id: string; to: string } | null = null
+let inviteTimer: number | null = null
+
+/// The queue connection stays open while the lobby is on screen: it is how a challenge
+/// arrives, and how a match is handed over. `matched` can fire at any moment.
+async function ensureQueue(): Promise<any> {
+  await ensureSession()
+  if (queueConn) return queueConn
+  queueConn = (rivet as any).queue.getOrCreate(['queue', 'main'], { params: { token } }).connect()
+  queueConn.on('matched', (event: Matched) => {
+    // Being in a match means you are not looking for one. A pairing that arrives while a
+    // game is ongoing is ignored rather than yanking the player out of it.
+    if (snapshot && snapshot.result === 'ongoing') return
+    sentChallenge = null
+    invitations = []
+    matched = event
+    openMatch(event).catch((err: unknown) => showNotice(`Could not open the match: ${message(err)}`))
+  })
+  queueConn.on('challenged', (...args: unknown[]) => {
+    const event = (Array.isArray(args[0]) ? args[0][0] : args[0]) as { id: string; from: string }
+    if (!event?.id) return
+    if (!invitations.some((i) => i.id === event.id)) invitations = [...invitations, event]
+    render()
+    void hydrateNames([event.from])
+  })
+  void refreshInvitations()
+  // Events are the fast path, not the only one: a reload leaves a dead socket listed for a
+  // moment, and an invitation sent in that window would otherwise never be seen.
+  if (inviteTimer === null) {
+    inviteTimer = window.setInterval(() => {
+      if (!snapshot && me) void refreshInvitations()
+    }, 8000)
+  }
+  return queueConn
+}
+
+async function refreshInvitations(): Promise<void> {
+  if (!queueConn) return
+  try {
+    const list: Invitation[] = await queueConn.action({ name: 'pending', args: [] })
+    invitations = Array.isArray(list) ? list : []
+    render()
+    void hydrateNames(invitations.map((i) => i.from))
+  } catch {
+    // The lobby still works without its invitation list.
+  }
+}
+
+/// A challenge needs a DID. A handle is resolved with the player's own session first: it is
+/// their PDS doing the resolving, so nobody else learns who they are about to play.
+async function didFor(value: string): Promise<string> {
+  if (looksLikeDID(value)) return value
+  if (!agent) throw new Error('sign in again to challenge someone by handle')
+  const res = await agent.com.atproto.identity.resolveHandle({ handle: value })
+  if (!res?.data?.did) throw new Error(`could not resolve ${value}`)
+  return res.data.did
+}
+
+async function onChallenge(ev: Event): Promise<void> {
+  ev.preventDefault()
+  if (!me) return
+  const input = el<HTMLInputElement>('challenge-handle')
+  const value = input.value.trim()
+  if (!value) return
+  el<HTMLButtonElement>('challenge-button').setAttribute('disabled', 'true')
+  try {
+    const to = await didFor(value)
+    if (to === me) throw new Error('that is you')
+    const conn = await ensureQueue()
+    const res = await conn.action({ name: 'challenge', args: [{ to }] })
+    input.value = ''
+    if (res?.waiting && res.id) {
+      sentChallenge = { id: res.id, to }
+      void hydrateNames([to])
+      // The answer may arrive while this socket is asleep or replaced; ask until it is.
+      void pollChallenge(res.id, to)
+    }
+    render()
+  } catch (err) {
+    showNotice(`Could not send the challenge: ${message(err)}`)
+  } finally {
+    el<HTMLButtonElement>('challenge-button').removeAttribute('disabled')
+  }
+}
+
+async function answerChallenge(id: string, accept: boolean): Promise<void> {
+  if (!queueConn) return
+  try {
+    if (accept) {
+      const res = await queueConn.action({ name: 'accept', args: [{ id }] })
+      invitations = invitations.filter((i) => i.id !== id)
+      if (!res?.match_id) showNotice('The challenge could not be accepted.')
+      // The `matched` event does the rest.
+    } else {
+      await queueConn.action({ name: 'decline', args: [{ id }] })
+      invitations = invitations.filter((i) => i.id !== id)
+    }
+  } catch (err) {
+    showNotice(`Could not answer the challenge: ${message(err)}`)
+  } finally {
+    render()
+  }
+}
+
+/// Ask whether the invitation this player sent has been accepted. The `matched` event is the
+/// fast path; this is the one that survives a reload, a sleeping actor, or a dead socket.
+async function pollChallenge(id: string, to: string): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    await new Promise((r) => window.setTimeout(r, 3000))
+    if (!sentChallenge || sentChallenge.id !== id) return
+    if (!queueConn) return
+    try {
+      const res = await queueConn.action({ name: 'status', args: [{ id }] })
+      if (res?.match_id && res.x && res.o) {
+        sentChallenge = null
+        // The `matched` event carries all of this; a lost event does not have to.
+        matched = { match_id: res.match_id, role: res.x === me ? 'X' : 'O', x: res.x, o: res.o }
+        await openMatch(matched)
+        return
+      }
+      if (res && res.open === false) {
+        // Expired or withdrawn.
+        sentChallenge = null
+        render()
+        return
+      }
+    } catch {
+      return
+    }
+  }
+}
+
+async function withdrawChallenge(): Promise<void> {
+  if (!sentChallenge || !queueConn) return
+  try {
+    await queueConn.action({ name: 'decline', args: [{ id: sentChallenge.id }] })
+  } finally {
+    sentChallenge = null
+    render()
+  }
+}
+
 async function startPlaying(): Promise<void> {
   if (!me) {
     showNotice('Sign in first.')
@@ -295,16 +435,8 @@ async function startPlaying(): Promise<void> {
   }
   el('start').setAttribute('disabled', 'true')
   try {
-    await ensureSession()
-    queueConn = (rivet as any).queue.getOrCreate(['queue', 'main'], { params: { token } }).connect()
-    queueConn.on('matched', (event: Matched) => {
-      // Being in a match means you are not looking for one. A pairing that arrives while a
-      // game is ongoing is ignored rather than yanking the player out of it.
-      if (snapshot && snapshot.result === 'ongoing') return
-      matched = event
-      openMatch(event).catch((err: unknown) => showNotice(`Could not open the match: ${message(err)}`))
-    })
-    const queued = await queueConn.action({ name: 'enqueue', args: [] })
+    const conn = await ensureQueue()
+    const queued = await conn.action({ name: 'enqueue', args: [] })
     if (queued?.waiting) el('waiting').hidden = false
   } catch (err) {
     showNotice(`Could not start a game: ${message(err)}`)
@@ -387,8 +519,14 @@ async function openMatch(event: Matched): Promise<void> {
   matchConn.on('state', (...args: unknown[]) => {
     if (!snapshot) return
     const state = (Array.isArray(args[0]) ? args[0][0] : args[0]) as Partial<Snapshot>
+    const wasOngoing = snapshot.result === 'ongoing'
     snapshot = { ...snapshot, ...state }
     renderBoard()
+    // The match is over: back to the lobby, which is where an invitation can reach us again.
+    if (wasOngoing && state.result && state.result !== 'ongoing') {
+      queueConn = null
+      void ensureQueue().catch(() => undefined)
+    }
     void publishResult()
   })
   matchConn.on('presence', (...args: unknown[]) => {
@@ -747,6 +885,7 @@ function render(): void {
     resume.textContent = `Resume the game you were in (${resumable?.role === 'X' ? 'as X' : 'as O'})`
   }
   el('table').hidden = !snapshot
+  renderInvitations()
   el('start').hidden = !me || Boolean(snapshot)
   if (snapshot) renderBoard()
   renderCommunity()
@@ -757,6 +896,48 @@ function render(): void {
     ...(community?.history.map((e) => e.opponent) ?? []),
     ...(community?.board.map((p) => p.actor) ?? []),
   ])
+}
+
+/// The lobby's two kinds of pending business: invitations someone sent this player, and the
+/// one this player is waiting on.
+function renderInvitations(): void {
+  const list = el<HTMLUListElement>('invitations')
+  list.textContent = ''
+  const show = Boolean(me) && !snapshot && invitations.length > 0
+  list.hidden = !show
+  if (show) {
+    for (const invitation of invitations) {
+      const li = document.createElement('li')
+      const who = document.createElement('span')
+      who.className = 'who'
+      who.textContent = nameFor(invitation.from)
+      who.title = invitation.from
+      const said = document.createElement('span')
+      said.textContent = 'challenged you'
+      const spacer = document.createElement('span')
+      spacer.className = 'spacer'
+      const play = document.createElement('button')
+      play.type = 'button'
+      play.textContent = 'Play'
+      play.addEventListener('click', () => void answerChallenge(invitation.id, true))
+      const decline = document.createElement('button')
+      decline.type = 'button'
+      decline.textContent = 'Decline'
+      decline.addEventListener('click', () => void answerChallenge(invitation.id, false))
+      li.append(who, said, spacer, play, decline)
+      list.append(li)
+    }
+  }
+
+  const waiting = el('sent-challenge')
+  const pending = Boolean(me) && !snapshot && sentChallenge
+  waiting.hidden = !pending
+  if (pending && sentChallenge) {
+    const first = waiting.firstChild
+    if (first && first.nodeType === Node.TEXT_NODE) {
+      first.textContent = `Waiting for ${nameFor(sentChallenge.to)} to accept… `
+    }
+  }
 }
 
 function renderBoard(): void {

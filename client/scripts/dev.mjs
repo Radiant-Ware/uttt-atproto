@@ -3,10 +3,12 @@
 // an OAuth round trip per change.
 //
 //   node client/scripts/dev.mjs <did> [--port 8787] [--upstream https://uttt.wickd.xyz]
+//                                  [--token <service JWT>]
 //
-// The token is synthetic: it is only decoded for display, so the standing, history and
-// leaderboard work. Starting a game needs a token the actor will verify, which means a real
-// session — this is a viewer, not a player.
+// Without --token the page is a viewer: the token it injects is synthetic, only decoded for
+// display, so the standing, history, leaderboard and typeahead work but no actor connection
+// opens (the actor verifies signatures). Pass a real service JWT — `getServiceAuth` with the
+// game's audience — to make it a player, which is what the lobby needs to test a challenge.
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
@@ -22,11 +24,16 @@ const upstream = flag('upstream', 'https://uttt.wickd.xyz').replace(/\/$/, '')
 const dist = new URL('../dist/', import.meta.url).pathname
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
-const devToken = [
-  b64({ alg: 'ES256K', typ: 'JWT' }),
-  b64({ iss: did, aud: 'did:web:uttt.wickd.xyz#uttt_game', lxm: 'net.radiantware.uttt.match', exp: 2e9 }),
-  'dev',
-].join('.')
+// A real service token if one was passed; otherwise something the page can decode and the
+// actor will refuse, which is honest for a viewer.
+const realToken = flag('token', '')
+const devToken =
+  realToken ||
+  [
+    b64({ alg: 'ES256K', typ: 'JWT' }),
+    b64({ iss: did, aud: 'did:web:uttt.wickd.xyz#uttt_game', lxm: 'net.radiantware.uttt.match', exp: 2e9 }),
+    'dev',
+  ].join('.')
 
 const types = {
   '.html': 'text/html',

@@ -18,6 +18,12 @@ collection. "That is the whole permission set — it cannot read your posts."
 DIDs, a match id, and both browsers on the same board. "The pairing is an actor on the server;
 there is no lobby database."
 
+Or skip the queue: in one window type the other player's handle under *Or challenge someone* and
+press Challenge. The invitation appears in their lobby within a couple of seconds —
+"*handle* challenged you · Play / Decline" — and Play opens the same board. Nothing is sent to
+them outside the app, so the second window has to be open on the lobby; an invitation waits ten
+minutes, and survives a reload on either side.
+
 **0:35 — play.** Three or four moves. Point at the board highlight: "the sub-board you must play
 in is lit; the actor refuses anything else, and it refuses the wrong player too — try moving
 out of turn." Refresh the other window mid-game: "it comes back where it was; the actor holds

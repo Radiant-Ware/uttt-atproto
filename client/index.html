@@ -53,10 +53,28 @@
       <div id="notice" class="notice" hidden></div>
 
       <section id="lobby" hidden>
+        <ul id="invitations" class="invitations" hidden></ul>
+
         <button id="start" type="button">Find a game</button>
         <button id="resume" type="button" hidden>Resume the game you were in</button>
         <p id="waiting" class="hint" hidden>Waiting for an opponent…</p>
-        <p class="hint">You will be paired with the next player who asks.</p>
+        <p class="hint" id="pairing-hint">You will be paired with the next player who asks.</p>
+
+        <form id="challenge-form" class="challenge-form" novalidate>
+          <label for="challenge-handle">Or challenge someone</label>
+          <div class="handle-field">
+            <input id="challenge-handle" type="text" placeholder="handle or DID"
+                   autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false"
+                   aria-controls="challenge-suggestions">
+            <ul id="challenge-suggestions" class="suggestions" role="listbox" aria-label="accounts" hidden></ul>
+          </div>
+          <button id="challenge-button" type="submit">Challenge</button>
+        </form>
+
+        <p id="sent-challenge" class="hint" hidden>
+          Waiting for them to accept… <button id="withdraw" type="button" class="linkish">withdraw</button>
+        </p>
       </section>
 
       <section id="table" hidden>

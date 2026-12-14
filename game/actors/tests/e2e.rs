@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use uttt_actors::{
-    Enqueue, Join, MakeMove, MatchActor, Matched, MoveResponse, QueueActor, Resign, StateChanged,
-    registry,
+    Accept, Challenge, Enqueue, Join, MakeMove, MatchActor, Matched, MoveResponse, Pending,
+    QueueActor, Resign, StateChanged, registry,
 };
 
 fn creds() -> Result<HashMap<String, String>> {
@@ -105,7 +105,7 @@ async fn two_players_play_under_the_rules() -> Result<()> {
     let key = match_key();
     let options = |token: &str| GetOrCreateOptions {
         params: Some(json!({"token": token})),
-        create_with_input: Some(json!({"x": x_did, "o": o_did})),
+        create_with_input: Some(json!({"match_id": key, "x": x_did, "o": o_did})),
         ..Default::default()
     };
     let x = handle.actor_with_options::<MatchActor>(
@@ -233,7 +233,7 @@ async fn a_connection_without_a_token_is_refused() -> Result<()> {
         ["match", key.as_str()],
         GetOrCreateOptions {
             params: Some(json!({"token": x_token})),
-            create_with_input: Some(json!({"x": x_did, "o": o_did})),
+            create_with_input: Some(json!({"match_id": key, "x": x_did, "o": o_did})),
             ..Default::default()
         },
     );
@@ -324,7 +324,9 @@ async fn matchmaking_pairs_two_players_and_hands_off_a_match() -> Result<()> {
     // arrives first defines it; the other one just gets it, so this is race-free.
     let match_opts = |token: &str| GetOrCreateOptions {
         params: Some(json!({"token": token})),
-        create_with_input: Some(json!({"x": event.x.clone(), "o": event.o.clone()})),
+        create_with_input: Some(
+            json!({"match_id": match_id, "x": event.x.clone(), "o": event.o.clone()}),
+        ),
         ..Default::default()
     };
     let matched_x = handle.actor_with_options::<MatchActor>(
@@ -354,6 +356,95 @@ async fn matchmaking_pairs_two_players_and_hands_off_a_match() -> Result<()> {
     );
     assert_eq!(opened.snapshot.moves, 1);
     assert_eq!(opened.snapshot.turn, "O");
+
+    handle.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_challenge_is_delivered_and_accepted() -> Result<()> {
+    if std::env::var("UTTT_E2E").is_err() {
+        eprintln!("skipping: set UTTT_E2E=1");
+        return Ok(());
+    }
+    let creds = creds()?;
+    let (x_token, x_did) = service_token(&creds, "THING_X").await?;
+    let (o_token, o_did) = service_token(&creds, "THING_O").await?;
+
+    let handle = test::setup(registry()).await?;
+    let queue_key = format!("{}-challenge", match_key());
+    let opts = |token: &str| GetOrCreateOptions {
+        params: Some(json!({"token": token})),
+        ..Default::default()
+    };
+    let qx =
+        handle.actor_with_options::<QueueActor>("queue", ["queue", &queue_key], opts(&x_token));
+    let qo =
+        handle.actor_with_options::<QueueActor>("queue", ["queue", &queue_key], opts(&o_token));
+    let xq = qx.connect();
+    let oq = qo.connect();
+
+    // Somebody else's DID must not be challenged on a player's behalf.
+    let refused = xq.send(Challenge { to: x_did.clone() }).await;
+    assert!(refused.is_err(), "challenging yourself was accepted");
+
+    // X challenges O, who is not in the queue: it waits, and says so.
+    let sent = xq.send(Challenge { to: o_did.clone() }).await?;
+    assert!(sent.waiting, "the challenge should wait: {sent:?}");
+    let id = sent.id.clone().expect("a pending challenge has an id");
+
+    // O sees it in their lobby without having been connected when it was sent.
+    let pending = oq.send(Pending).await?;
+    assert_eq!(pending.len(), 1, "pending invitations: {pending:?}");
+    assert_eq!(pending[0].from, x_did);
+    assert_eq!(pending[0].id, id);
+
+    // A stranger cannot accept it.
+    let third = handle.actor_with_options::<QueueActor>(
+        "queue",
+        ["queue", &queue_key],
+        GetOrCreateOptions {
+            params: Some(json!({"token": x_token})),
+            ..Default::default()
+        },
+    );
+    // (the same player cannot answer their own invitation either)
+    let self_accept = xq.send(Accept { id: id.clone() }).await;
+    assert!(
+        self_accept.is_err(),
+        "the challenger accepted their own invitation"
+    );
+    drop(third);
+
+    let accepted = oq.send(Accept { id: id.clone() }).await?;
+    assert!(
+        !accepted.waiting,
+        "accepting should start a match: {accepted:?}"
+    );
+    let match_id = accepted.match_id.clone().expect("match id");
+    eprintln!("challenge accepted: {match_id} as {:?}", accepted.role);
+
+    // The invitation is gone once it has been answered.
+    let after = oq.send(Pending).await?;
+    assert!(after.is_empty(), "an answered invitation is still listed");
+
+    // And both players can create the match and play in it.
+    let match_opts = |token: &str| GetOrCreateOptions {
+        params: Some(json!({"token": token})),
+        create_with_input: Some(json!({"match_id": match_id, "x": x_did, "o": o_did})),
+        ..Default::default()
+    };
+    let mx = handle
+        .actor_with_options::<MatchActor>("match", ["match", &match_id], match_opts(&x_token))
+        .connect();
+    let mo = handle
+        .actor_with_options::<MatchActor>("match", ["match", &match_id], match_opts(&o_token))
+        .connect();
+    let xv = mx.send(Join).await?;
+    let ov = mo.send(Join).await?;
+    assert_eq!((xv.you.as_str(), ov.you.as_str()), ("X", "O"));
+    let played = mx.send(MakeMove { board: 4, cell: 4 }).await?;
+    assert!(played.played, "X could not open: {:?}", played.reason);
 
     handle.shutdown().await;
     Ok(())
