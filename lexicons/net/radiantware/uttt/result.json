@@ -1,0 +1,72 @@
+{
+  "lexicon": 1,
+  "id": "net.radiantware.uttt.result",
+  "description": "One player's receipt for one finished match. The repository owner is that player; the game itself was decided by the match actor, so a receipt is portable evidence of what happened, not the authority on it. Two receipts exist per match and they must agree: same match, mirrored opponents and roles, identical outcome, move count and transcript.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A result receipt. The record key is the match id, so a retry overwrites the player's own receipt instead of publishing a second one.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "match",
+          "opponent",
+          "role",
+          "outcome",
+          "moves",
+          "transcript",
+          "endedAt"
+        ],
+        "properties": {
+          "match": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The match id the actor is keyed by, as the players were told it when they were paired."
+          },
+          "opponent": {
+            "type": "string",
+            "format": "did",
+            "description": "DID of the other player."
+          },
+          "role": {
+            "type": "string",
+            "knownValues": [
+              "X",
+              "O"
+            ],
+            "description": "The mark the author played. X moves first."
+          },
+          "outcome": {
+            "type": "string",
+            "knownValues": [
+              "xWins",
+              "oWins",
+              "draw",
+              "abandoned"
+            ],
+            "description": "How the match ended, from the actor's state rather than from the author's preference. A resignation is the other player winning; `abandoned` is reserved for a match neither player finished."
+          },
+          "moves": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 81,
+            "description": "Number of moves played. A resignation ends a match without a move, so this is not the count including it."
+          },
+          "transcript": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "description": "RULESET-1 fingerprint of the final position: lowercase sha256 hex over the fixed byte layout the Go and Rust engines both produce. Two receipts that disagree here disagree about what was played; anyone holding the move list can replay it and check."
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the author's client saw the match end. It is the author's clock, so a small difference between the two receipts of one match is expected."
+          }
+        }
+      }
+    }
+  }
+}

@@ -46,6 +46,38 @@ func TestClientMetadata(t *testing.T) {
 	}
 }
 
+func TestClientMetadataV2AddsOnlyTheReceiptScope(t *testing.T) {
+	srv := server(t, newFixture(t, nil))
+	srv.PublicURL = "https://uttt.wickd.xyz"
+	rec, body := call(t, srv, "/oauth/v2/client-metadata.json", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if body["client_id"] != "https://uttt.wickd.xyz/oauth/v2/client-metadata.json" {
+		t.Fatalf("client_id %v must be the URL it is served at", body["client_id"])
+	}
+	scope := body["scope"].(string)
+	if !strings.Contains(scope, "rpc:net.radiantware.uttt.match?aud=did:web:uttt.wickd.xyz%23uttt_game") {
+		t.Errorf("v2 dropped the service-token scope: %q", scope)
+	}
+	if !strings.Contains(scope, "repo:net.radiantware.uttt.result") {
+		t.Errorf("v2 cannot write a receipt: %q", scope)
+	}
+	if strings.Contains(scope, "repo:*") {
+		t.Error("a wildcard repo scope is present")
+	}
+	for _, other := range []string{"uttt.move", "uttt.game", "atproto.repo"} {
+		if strings.Contains(scope, other) {
+			t.Errorf("v2 asks for %q, which the client never writes", other)
+		}
+	}
+	// The two documents must stay distinct: a client that signs in against one must not be
+	// silently granted the other's scopes.
+	if uris := body["redirect_uris"].([]any); len(uris) != 1 || uris[0] != "https://uttt.wickd.xyz/oauth/callback" {
+		t.Errorf("redirect_uris %v", uris)
+	}
+}
+
 func TestServeClientAndCallbackFallback(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>app</html>"), 0o644); err != nil {

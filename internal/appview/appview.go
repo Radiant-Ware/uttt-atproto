@@ -37,6 +37,11 @@ type Source interface {
 // `rpc` permission and nothing else. Without it the PDS answers 403 to getServiceAuth.
 const Scopes = "atproto rpc:net.radiantware.uttt.match?aud=did:web:uttt.wickd.xyz%23uttt_game"
 
+// ScopesV2 adds the one repository write the game makes: a result receipt, in the player's own
+// repository, at the record key the match id names. Nothing else in a player's repo is
+// readable or writable with it, and there is no wildcard.
+const ScopesV2 = Scopes + " repo:net.radiantware.uttt.result"
+
 // Rivet is how the appview reaches the game runtime. The admin credential stays here; the
 // browser gets a short-lived token that can only create and reach actors in one namespace.
 type Rivet struct {
@@ -94,18 +99,30 @@ type ClientMetadata struct {
 	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method"`
 }
 
-// Metadata is the client metadata for this deployment.
+// Metadata is the first client document: identity and the service token, no repository access.
+// It stays served so a session that signed in against it keeps working.
 func (s *Server) Metadata() ClientMetadata {
+	return s.metadata("/oauth/client-metadata.json", Scopes)
+}
+
+// MetadataV2 is the client document the page signs in with now: the same identity and service
+// token, plus permission to write its own result receipts.
+func (s *Server) MetadataV2() ClientMetadata {
+	return s.metadata("/oauth/v2/client-metadata.json", ScopesV2)
+}
+
+func (s *Server) metadata(path, scope string) ClientMetadata {
 	return ClientMetadata{
 		// A fresh path, not a cache-busting query: the PDS caches client metadata by
 		// client_id, and an old copy keeps refusing a newly-requested scope. Moving the
-		// document is the only lever we have on that cache.
-		ClientID:                s.PublicURL + "/oauth/client-metadata.json",
+		// document is the only lever we have on that cache — which is why v2 exists rather
+		// than an edit to the document above.
+		ClientID:                s.PublicURL + path,
 		ClientName:              "uttt-on-atproto",
 		ClientURI:               s.PublicURL + "/",
 		ApplicationType:         "web",
 		GrantTypes:              []string{"authorization_code", "refresh_token"},
-		Scope:                   Scopes,
+		Scope:                   scope,
 		ResponseTypes:           []string{"code"},
 		RedirectURIs:            []string{s.PublicURL + "/oauth/callback"},
 		DPoPBoundAccessTokens:   true,
@@ -130,6 +147,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/client-metadata.json", r.URL.Path == "/oauth/client-metadata.json":
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.Metadata())
+	case r.URL.Path == "/oauth/v2/client-metadata.json":
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(s.MetadataV2())
 	case strings.HasPrefix(r.URL.Path, "/xrpc/"):
 		s.xrpc(w, r)
 	case s.WebDir != "":

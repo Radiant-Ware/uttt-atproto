@@ -14,6 +14,8 @@ type Snapshot = {
   turn: string
   result: string
   moves: number
+  /** RULESET-1 fingerprint of the position: what a result receipt names. */
+  transcript: string
   /** The sub-board the player to move must use; absent means a free move. */
   next_board?: number | null
   x_online: boolean
@@ -68,7 +70,10 @@ async function boot(): Promise<void> {
     me = didFromToken(config.devToken)
   } else {
     client = await BrowserOAuthClient.load({
-      clientId: `${api}/oauth/client-metadata.json`,
+      // v2 of the client document: identity plus the one repo write a receipt needs. A new
+      // path, because the PDS caches a client document by client_id and keeps refusing a
+      // scope the cached copy does not declare.
+      clientId: `${api}/oauth/v2/client-metadata.json`,
       handleResolver: 'https://bsky.social',
     })
     const result = await client.init()
@@ -78,6 +83,8 @@ async function boot(): Promise<void> {
     }
   }
   resumable = loadResume()
+  // A receipt queued in an earlier visit (closed tab, expired token) goes out now.
+  void flushOutbox()
   el<HTMLFormElement>('sign-in').addEventListener('submit', onSignIn)
   el('resume').addEventListener('click', () => {
     if (!resumable) return
@@ -219,6 +226,7 @@ async function openMatch(event: Matched): Promise<void> {
     const state = (Array.isArray(args[0]) ? args[0][0] : args[0]) as Partial<Snapshot>
     snapshot = { ...snapshot, ...state }
     renderBoard()
+    void publishResult()
   })
   matchConn.on('presence', (...args: unknown[]) => {
     if (!snapshot) return
@@ -231,6 +239,7 @@ async function openMatch(event: Matched): Promise<void> {
   saveResume(event)
   if (joined.result !== 'ongoing') clearResume()
   render()
+  void publishResult()
 }
 
 async function play(board: number, cell: number): Promise<void> {
@@ -276,6 +285,119 @@ function clearResume(): void {
   resumable = null
 }
 
+/// A receipt: one record in the player's own repository saying what happened. It is
+/// evidence, not authority — the actor decided the match — so a failure here never blocks
+/// the game. A durable outbox means a closed tab or an expired token costs nothing.
+type Receipt = {
+  $type: 'net.radiantware.uttt.result'
+  match: string
+  opponent: string
+  role: 'X' | 'O'
+  outcome: string
+  moves: number
+  transcript: string
+  endedAt: string
+}
+
+const COLLECTION_RESULT = 'net.radiantware.uttt.result'
+const OUTBOX_KEY = 'uttt.outbox'
+/// The outbox is keyed by author: signing in as someone else on the same browser must not
+/// publish the previous player's receipt into the new player's repository.
+type Queued = { author: string; receipt: Receipt }
+const attempted = new Set<string>()
+const published = new Set<string>()
+
+function receiptFor(snap: Snapshot): Receipt | null {
+  if (!matched || snap.result === 'ongoing') return null
+  if (snap.you !== 'X' && snap.you !== 'O') return null
+  if (!snap.transcript) return null
+  return {
+    $type: COLLECTION_RESULT,
+    match: matched.match_id,
+    opponent: snap.you === 'X' ? snap.o : snap.x,
+    role: snap.you,
+    outcome: snap.result,
+    moves: snap.moves,
+    transcript: snap.transcript,
+    endedAt: new Date().toISOString(),
+  }
+}
+
+function readOutbox(): Queued[] {
+  try {
+    const raw = localStorage.getItem(OUTBOX_KEY)
+    const list = raw ? (JSON.parse(raw) as Queued[]) : []
+    return Array.isArray(list) ? list.filter((e) => e && e.author && e.receipt) : []
+  } catch {
+    return []
+  }
+}
+
+function writeOutbox(list: Queued[]): void {
+  try {
+    localStorage.setItem(OUTBOX_KEY, JSON.stringify(list))
+  } catch {
+    // storage may be unavailable; the write below is still attempted once
+  }
+}
+
+/// Keep one receipt per match, so returning to a finished game cannot queue a second one.
+function enqueueReceipt(author: string, receipt: Receipt): void {
+  const list = readOutbox().filter((e) => e.receipt.match !== receipt.match)
+  list.push({ author, receipt })
+  writeOutbox(list)
+}
+
+/// Publish everything queued. The record key is the match id, so a retry overwrites this
+/// player's own receipt instead of adding another to their repository.
+async function flushOutbox(): Promise<void> {
+  if (!agent || !me) return
+  for (;;) {
+    const list = readOutbox()
+    if (list.length === 0) return
+    const queued = list[0]
+    if (!queued) return
+    if (queued.author !== me) {
+      // Someone else's receipt; leave it for them and move on rather than writing it here.
+      writeOutbox(readOutbox().filter((e) => e.receipt.match !== queued.receipt.match))
+      continue
+    }
+    const receipt = queued.receipt
+    try {
+      await agent.com.atproto.repo.putRecord({
+        repo: me,
+        collection: COLLECTION_RESULT,
+        rkey: receipt.match,
+        record: receipt,
+      })
+      writeOutbox(readOutbox().filter((e) => e.receipt.match !== receipt.match))
+      published.add(receipt.match)
+      renderBoard()
+    } catch (err) {
+      // A missing repo scope is a refusal that repeats until the player signs in again, so
+      // it is reported once rather than on every event — and named, because "403" tells a
+      // player nothing they can act on. The receipt stays queued either way.
+      const said = message(err)
+      showNotice(
+        /scope|403|forbidden/i.test(said)
+          ? 'Could not publish your result: sign out and sign in again to allow result records.'
+          : `Could not publish your result: ${said}`,
+      )
+      return
+    }
+  }
+}
+
+async function publishResult(): Promise<void> {
+  if (!agent || !me || !snapshot) return
+  const receipt = receiptFor(snapshot)
+  if (!receipt) return
+  enqueueReceipt(me, receipt)
+  if (attempted.has(receipt.match)) return
+  attempted.add(receipt.match)
+  await flushOutbox()
+}
+
 function render(): void {
   const who = el('who')
   who.textContent = ''
@@ -315,7 +437,9 @@ function renderBoard(): void {
   const opponentOffline = snapshot.result === 'ongoing' &&
     !(snapshot.you === 'X' ? snapshot.o_online : snapshot.x_online)
   if (snapshot.result !== 'ongoing') {
-    line.textContent = describe(snapshot.result)
+    const said = describe(snapshot.result)
+    line.textContent =
+      matched && published.has(matched.match_id) ? `${said} · result published` : said
   } else if (opponentOffline) {
     line.innerHTML = '<strong>your opponent has left</strong>'
   } else if (snapshot.turn === snapshot.you) {

@@ -48,6 +48,9 @@ pub struct Snapshot {
     pub turn: String,
     pub result: String,
     pub moves: usize,
+    /// RULESET-1 fingerprint of the position: the transcript a result receipt names, so both
+    /// players' receipts carry the same hash without either trusting the other's copy.
+    pub transcript: String,
     /// The sub-board the player to move must play in; absent means a free move.
     pub next_board: Option<u8>,
     /// Whether each player currently has a connection. A game waits for one who left.
@@ -70,6 +73,7 @@ impl Snapshot {
             turn: m.state.turn.as_char().to_string(),
             result: result_of(&m.state.result),
             moves: m.moves.len(),
+            transcript: rules::fingerprint(&m.state),
             next_board: match m.state.next {
                 rules::Next::Forced(b) if m.state.is_open(b) => Some(b as u8),
                 _ => None,
@@ -143,6 +147,8 @@ pub struct StateChanged {
     pub turn: String,
     pub result: String,
     pub moves: usize,
+    /// The transcript for a result receipt; see `Snapshot::transcript`.
+    pub transcript: String,
     /// Everything a client needs to redraw without asking again. Omitting the forced board
     /// here left the other player believing every board was playable until their next move
     /// was refused — the bug a play test found.
@@ -160,6 +166,7 @@ fn state_event(inner: &Inner) -> StateChanged {
         turn: inner.game.state.turn.as_char().to_string(),
         result: result_of(&inner.game.state.result),
         moves: inner.game.moves.len(),
+        transcript: rules::fingerprint(&inner.game.state),
         next_board: match inner.game.state.next {
             rules::Next::Forced(b) if inner.game.state.is_open(b) => Some(b as u8),
             _ => None,
@@ -470,4 +477,59 @@ pub fn registry() -> Registry {
     registry.register_actor::<MatchActor>("match");
     registry.register_actor::<QueueActor>("queue");
     registry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const X: &str = "did:plc:x";
+    const O: &str = "did:plc:o";
+
+    #[test]
+    fn the_snapshot_carries_the_final_fingerprint() {
+        let mut m = MatchState::new(X, O);
+        m.play(X, rules::Pos::new(4, 4)).unwrap();
+        m.play(O, rules::Pos::new(4, 0)).unwrap();
+        let snap = Snapshot::of(&m, X, true, true);
+        assert_eq!(snap.transcript, rules::fingerprint(&m.state));
+        assert_eq!(snap.transcript.len(), 64, "lowercase sha256 hex");
+        assert!(
+            snap.transcript
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_uppercase())
+        );
+        assert_eq!(snap.moves, 2);
+    }
+
+    #[test]
+    fn the_state_event_carries_the_same_fingerprint_as_the_snapshot() {
+        // The two are built from one read so that a client that takes the event's word for
+        // the transcript and the one that asks for a snapshot write the same receipt.
+        let mut m = MatchState::new(X, O);
+        m.play(X, rules::Pos::new(0, 0)).unwrap();
+        let inner = Inner {
+            game: m,
+            conns: HashMap::new(),
+        };
+        assert_eq!(
+            state_event(&inner).transcript,
+            snapshot_locked(&inner, X).transcript
+        );
+        assert_eq!(state_event(&inner).moves, 1);
+    }
+
+    #[test]
+    fn a_replayed_match_hashes_to_the_same_transcript() {
+        let mut m = MatchState::new(X, O);
+        m.play(X, rules::Pos::new(4, 4)).unwrap();
+        m.play(O, rules::Pos::new(4, 0)).unwrap();
+        m.play(X, rules::Pos::new(0, 8)).unwrap();
+        let restarted = MatchState::from_moves(X, O, m.moves.clone());
+        assert_eq!(
+            Snapshot::of(&restarted, X, false, false).transcript,
+            Snapshot::of(&m, X, false, false).transcript,
+            "a restarted actor must hand out the same receipt hash"
+        );
+    }
 }
