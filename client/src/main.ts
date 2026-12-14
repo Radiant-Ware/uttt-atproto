@@ -24,6 +24,28 @@ type Snapshot = {
 type Presence = { x_online: boolean; o_online: boolean }
 type MoveResponse = { played: boolean; reason?: string | null; snapshot: Snapshot }
 type Matched = { match_id: string; role: string; x: string; o: string }
+type Profile = {
+  actor: string
+  rating: number
+  games: number
+  wins: number
+  losses: number
+  draws: number
+  unconfirmed: number
+  flagged: number
+}
+type HistoryEntry = {
+  uri: string
+  match: string
+  opponent: string
+  role: string
+  outcome: string
+  moves: number
+  transcript: string
+  endedAt: string
+  status: string
+}
+type LeaderRow = { actor: string; rating: number; games: number }
 
 declare global {
   interface Window {
@@ -85,6 +107,7 @@ async function boot(): Promise<void> {
   resumable = loadResume()
   // A receipt queued in an earlier visit (closed tab, expired token) goes out now.
   void flushOutbox()
+  void refreshCommunity()
   el<HTMLFormElement>('sign-in').addEventListener('submit', onSignIn)
   el('resume').addEventListener('click', () => {
     if (!resumable) return
@@ -373,6 +396,8 @@ async function flushOutbox(): Promise<void> {
       writeOutbox(readOutbox().filter((e) => e.receipt.match !== receipt.match))
       published.add(receipt.match)
       renderBoard()
+      // The rating and the leaderboard moved with that record.
+      void refreshCommunity()
     } catch (err) {
       // A missing repo scope is a refusal that repeats until the player signs in again, so
       // it is reported once rather than on every event — and named, because "403" tells a
@@ -398,6 +423,128 @@ async function publishResult(): Promise<void> {
   await flushOutbox()
 }
 
+/// The public queries. Nothing here is private: your receipts, anyone's rating and the
+/// leaderboard are all folds over records on the network, so they need no session.
+async function xrpc<T>(nsid: string, params: Record<string, string>): Promise<T> {
+  const q = new URLSearchParams(params).toString()
+  const res = await fetch(`${api}/xrpc/${nsid}?${q}`)
+  const body = (await res.json().catch(() => ({}))) as { message?: string }
+  if (!res.ok) throw new Error(body.message ?? `HTTP ${res.status}`)
+  return body as T
+}
+
+let community: { profile: Profile; history: HistoryEntry[]; board: LeaderRow[] } | null = null
+let communityError: string | null = null
+let communityLoading = false
+
+async function refreshCommunity(): Promise<void> {
+  if (!me || communityLoading) return
+  communityLoading = true
+  renderCommunity()
+  try {
+    const actor = me
+    const [profile, history, board] = await Promise.all([
+      xrpc<Profile>('net.radiantware.uttt.getProfile', { actor }),
+      xrpc<{ results: HistoryEntry[] }>('net.radiantware.uttt.getResults', { actor, limit: '10' }),
+      xrpc<{ players: LeaderRow[] }>('net.radiantware.uttt.getLeaderboard', { limit: '10' }),
+    ])
+    community = { profile, history: history.results, board: board.players }
+    communityError = null
+  } catch (err) {
+    // The game does not depend on any of this; a stale panel beats a broken page.
+    communityError = message(err)
+  } finally {
+    communityLoading = false
+    renderCommunity()
+  }
+}
+
+/// did:plc:jsnc76lyzlz7n6xi5ycywqe7 -> did:plc:jsnc76…wqe7
+function shortDid(did: string): string {
+  const parts = did.split(':')
+  const id = parts[parts.length - 1] ?? did
+  if (id.length <= 12) return did
+  return `${parts.slice(0, -1).join(':')}:${id.slice(0, 6)}…${id.slice(-4)}`
+}
+
+function outcomeFromYourSide(entry: HistoryEntry): string {
+  if (entry.outcome === 'draw') return 'draw'
+  if (entry.outcome === 'abandoned') return 'abandoned'
+  const won = entry.outcome === (entry.role === 'X' ? 'xWins' : 'oWins')
+  return won ? 'won' : 'lost'
+}
+
+function row(...cells: (Node | string)[]): HTMLLIElement {
+  const li = document.createElement('li')
+  for (const c of cells) li.append(typeof c === 'string' ? document.createTextNode(c) : c)
+  return li
+}
+
+function span(className: string, text: string): HTMLSpanElement {
+  const s = document.createElement('span')
+  s.className = className
+  s.textContent = text
+  return s
+}
+
+function renderCommunity(): void {
+  const signedIn = Boolean(me)
+  for (const id of ['standing', 'history', 'leaderboard']) el(id).hidden = !signedIn
+  if (!signedIn) return
+
+  const rating = el('rating')
+  const record = el('record')
+  if (community) {
+    rating.textContent = String(community.profile.rating)
+    const p = community.profile
+    const bits = [`${p.wins}W ${p.draws}D ${p.losses}L`]
+    if (p.unconfirmed) bits.push(`${p.unconfirmed} unconfirmed`)
+    if (p.flagged) bits.push(`${p.flagged} flagged`)
+    record.textContent = p.games === 0 ? '· no rated matches yet' : `· ${bits.join(' · ')}`
+  } else {
+    rating.textContent = communityLoading ? '…' : '–'
+    record.textContent = communityError ? `· ${communityError}` : ''
+  }
+
+  const history = el<HTMLOListElement>('history-rows')
+  history.textContent = ''
+  const emptyHistory = el('history-empty')
+  const entries = community?.history ?? []
+  emptyHistory.hidden = entries.length > 0 || !community
+  emptyHistory.textContent = community ? 'No finished matches yet — the first one lands here when it ends.' : ''
+  for (const e of entries) {
+    const who = span('who', shortDid(e.opponent))
+    const moves = document.createElement('small')
+    moves.textContent = ` · ${e.moves} ${e.moves === 1 ? 'move' : 'moves'}`
+    who.append(moves)
+    const li = row(
+      who,
+      span(`rating ${outcomeFromYourSide(e)}`, outcomeFromYourSide(e)),
+      span(`badge ${e.status}`, e.status),
+    )
+    const when = new Date(e.endedAt).toLocaleString()
+    li.title = `${e.moves} moves · you were ${e.role} · ${e.status} · ${when}`
+    history.append(li)
+  }
+
+  const board = el<HTMLOListElement>('leaderboard-rows')
+  board.textContent = ''
+  const emptyBoard = el('leaderboard-empty')
+  const players = community?.board ?? []
+  emptyBoard.hidden = players.length > 0 || !community
+  emptyBoard.textContent = community ? 'Nobody has finished a match yet.' : ''
+  players.forEach((p, i) => {
+    const li = row(
+      span('rank', String(i + 1)),
+      span('who', p.actor === me ? `${shortDid(p.actor)} (you)` : shortDid(p.actor)),
+      span('what', `${p.games} ${p.games === 1 ? 'match' : 'matches'}`),
+      span('rating', String(p.rating)),
+    )
+    if (p.actor === me) li.classList.add('you')
+    board.append(li)
+  })
+}
+
 function render(): void {
   const who = el('who')
   who.textContent = ''
@@ -420,6 +567,7 @@ function render(): void {
   el('table').hidden = !snapshot
   el('start').hidden = !me || Boolean(snapshot)
   if (snapshot) renderBoard()
+  renderCommunity()
 }
 
 function renderBoard(): void {

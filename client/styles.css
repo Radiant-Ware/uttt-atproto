@@ -105,3 +105,39 @@ button.linkish {
 .sub.dimmed { opacity: .45; }
 .sub.active { box-shadow: 0 0 0 2px var(--accent) inset; }
 .sub.dimmed .cell, .sub.won .cell { cursor: default; }
+
+h2 { font-size: .95rem; font-weight: 600; margin: 0 0 .5rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+
+.standing-value { margin: 0; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.standing-detail { font-size: .95rem; font-weight: 400; color: var(--muted); }
+
+.rows { list-style: none; padding: 0; margin: 0; display: grid; gap: .4rem; }
+.rows li {
+  display: grid; grid-template-columns: 2rem 1fr auto auto; align-items: baseline; gap: .75rem;
+  padding: .55rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: .5rem;
+  font-size: .9rem;
+}
+.rows li.you { border-color: var(--accent); }
+.rows .rank { color: var(--muted); font-variant-numeric: tabular-nums; }
+.rows .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; font-size: .85rem; }
+.rows .what { color: var(--muted); font-size: .85rem; }
+.rows .rating { font-variant-numeric: tabular-nums; font-weight: 600; }
+.rows .rating.won { color: var(--accent); }
+.rows .rating.lost { color: var(--danger); }
+.rows .rating.draw, .rows .rating.abandoned { color: var(--muted); }
+.rows .who small { color: var(--muted); font-family: inherit; font-size: .8rem; }
+.rows .badge {
+  font-size: .72rem; text-transform: uppercase; letter-spacing: .04em;
+  padding: .1rem .4rem; border-radius: .3rem; border: 1px solid var(--line); color: var(--muted);
+}
+.rows .badge.flagged { color: var(--danger); border-color: var(--danger); }
+.rows .badge.confirmed { color: var(--accent); border-color: var(--accent); }
+
+/* A history row has no rank column, so it spans the same grid with the slot folded away. */
+#history-rows li { grid-template-columns: 1fr auto auto; }
+
+@media (max-width: 30rem) {
+  .rows li { grid-template-columns: 1.5rem 1fr auto; }
+  .rows .what { display: none; }
+  #history-rows li { grid-template-columns: minmax(0, 1fr) auto auto; }
+}

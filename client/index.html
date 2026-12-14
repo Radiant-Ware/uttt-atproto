@@ -36,6 +36,22 @@
       <div id="status" class="status"></div>
       <div id="board" class="board" aria-label="ultimate tic-tac-toe board"></div>
     </section>
+    <section id="standing" hidden>
+      <h2>Your standing</h2>
+      <p class="standing-value"><span id="rating">–</span> <span class="standing-detail" id="record"></span></p>
+    </section>
+
+    <section id="history" hidden>
+      <h2>Your matches</h2>
+      <p class="hint" id="history-empty" hidden></p>
+      <ol class="rows" id="history-rows"></ol>
+    </section>
+
+    <section id="leaderboard" hidden>
+      <h2>Leaderboard</h2>
+      <p class="hint" id="leaderboard-empty" hidden></p>
+      <ol class="rows" id="leaderboard-rows"></ol>
+    </section>
   </main>
 
   <footer>
