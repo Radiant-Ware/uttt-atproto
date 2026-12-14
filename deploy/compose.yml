@@ -88,10 +88,12 @@ services:
       RIVET__STORAGE__WRITE_TO_COLD_AFTER_MS: "5000"
       RIVET__STORAGE__STOP_TIMEOUT_MS: "6000"
       RIVET__STORAGE__STOP_TEARDOWN_MS: "2000"
-      # Objects on a local volume for now: the S3 backend against bunny's preview is
-      # answered with routing_unavailable, which is a storage-backend problem to solve
-      # separately from getting the game running. The bucket is configured in .env and
-      # ready to switch back on (RIVET__OBJECT_STORAGE__PRIMARY__S3__*).
+      # Objects on the local volume. The bunny.net bucket is *not* usable as this engine's
+      # object store: `object-store-canary` writes and reads fine, but the engine's own
+      # cluster bootstrap GET answers 403 SignatureDoesNotMatch every second, so it can never
+      # start against the bucket. Measured latency from this box to the `la` zone was also
+      # ~150ms median per object operation. Switch to a store that passes the canary AND the
+      # bootstrap — R2 or AWS S3 — not to this one.
       RIVET__OBJECT_STORAGE__PRIMARY__FILE_SYSTEM__PATH: /var/lib/rivet/objects
     volumes:
       - ./rivet/config:/etc/rivet:ro

@@ -106,12 +106,15 @@ rotate the receipt key.
 
 ## Known limits, stated rather than hidden
 
-- **One engine instance.** Rivet's docs call that "to try it", and actor state is on a local
-  volume rather than in the bucket. The bunny.net storage zone was verified for everything the
-  engine's `s3` backend does — nested paths, a 40 MiB multipart upload read back
-  byte-identical, listing, delete; the engine never presigns a URL (its binary contains no
-  presign path), so the preview's refusal of presigned GETs costs nothing here. Moving state
-  off the box is a deployment step: copy the volume's objects, switch the env, play a match.
+- **One engine instance, and actor state on its disk.** Rivet's docs call one instance "to
+  try it". Moving the state into object storage was attempted against bunny.net's S3 preview
+  and failed for a specific reason worth recording: the bucket accepts everything a client
+  does — nested paths, a 40 MiB multipart upload read back byte-identical, listing, delete,
+  and the engine's own `object-store-canary` — but the engine's cluster bootstrap `GET`
+  comes back **403 `SignatureDoesNotMatch`** every second, so it can never start against it.
+  Measured latency from this box (Virginia) to the `la` zone was ~150 ms median per operation,
+  which would have been the second problem. A store that passes both — R2 or AWS S3 — is the
+  way to finish this, not another preview.
 - **Ratings trust the ledger.** A confirmed pair of signed receipts is believed; there is no
   proof the two players did not collude, and a match whose receipts are never published counts
   as unconfirmed.
