@@ -33,7 +33,10 @@ fn random_game(rng: &mut Rng) -> Vec<(usize, usize)> {
 }
 
 fn main() {
-    println!("size_of::<State>() = {} bytes", std::mem::size_of::<State>());
+    println!(
+        "size_of::<State>() = {} bytes",
+        std::mem::size_of::<State>()
+    );
 
     let mut rng = Rng(0x9e3779b97f4a7c15);
     let games: Vec<Vec<(usize, usize)>> = (0..2000).map(|_| random_game(&mut rng)).collect();
@@ -66,7 +69,8 @@ fn main() {
 
     // Legal-move generation, the hot path a search or an opponent model would use.
     let iters = 20_000;
-    let mut acc = 0usize;
+    let mut options = 0usize;
+    let mut played = 0usize;
     let start = Instant::now();
     for _ in 0..iters {
         let mut s = new();
@@ -74,18 +78,22 @@ fn main() {
         let mut guard = 0;
         while !s.over() && guard < 90 {
             let opts = legal(s);
-            acc += opts.len();
+            // `options` is what `legal` produced; `played` is what the board consumed. They
+            // are different numbers, and at 81 cells a game the second one cannot be large.
+            options += opts.len();
             let p = opts[rng.below(opts.len())];
             s = play(s, p).unwrap();
             guard += 1;
+            played += 1;
         }
     }
     let elapsed = start.elapsed();
     println!(
-        "generate+play: {:.3?} for {} games ({:.1} ns per move)",
+        "generate+play: {:.3?} for {} games: {:.1} ns per legal option, {:.1} ns per move",
         elapsed,
         iters,
-        elapsed.as_nanos() as f64 / acc as f64
+        elapsed.as_nanos() as f64 / options as f64,
+        elapsed.as_nanos() as f64 / played as f64
     );
-    println!("(moves seen: {})", acc);
+    println!("(options generated: {options}, moves played: {played})");
 }
