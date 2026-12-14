@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/radiant-ware/uttt-atproto/internal/directory"
 	"github.com/radiant-ware/uttt-atproto/internal/rating"
 	"github.com/radiant-ware/uttt-atproto/internal/receipt"
 	"github.com/radiant-ware/uttt-atproto/internal/store"
@@ -97,18 +98,26 @@ type Server struct {
 	// than competing with the game's.
 	Suggest *throttle.Limiter
 	suggest *suggestCache
+	// Profiles limits the name lookup, and Directory is the DID-document resolver behind it —
+	// the floor for accounts no AppView indexes.
+	Profiles  *throttle.Limiter
+	profiles  *profileCache
+	Directory *directory.Resolver
 }
 
 // New returns a server over src.
 func New(src Source) *Server {
 	return &Server{
-		src:     src,
-		now:     time.Now,
-		metrics: newCounters(),
-		Tokens:  throttle.New(6, 3),    // a player reloads a page or three; a script waits
-		Reads:   throttle.New(120, 40), // a page asks for three; a loop gets a hundred
-		Suggest: throttle.New(120, 30), // one per pause in typing
-		suggest: newSuggestCache(),
+		src:       src,
+		now:       time.Now,
+		metrics:   newCounters(),
+		Tokens:    throttle.New(6, 3),    // a player reloads a page or three; a script waits
+		Reads:     throttle.New(120, 40), // a page asks for three; a loop gets a hundred
+		Suggest:   throttle.New(120, 30), // one per pause in typing
+		suggest:   newSuggestCache(),
+		Profiles:  throttle.New(60, 20), // a page asks for names once
+		profiles:  newProfileCache(),
+		Directory: &directory.Resolver{},
 	}
 }
 
@@ -211,6 +220,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.serveDID(w)
 	case r.URL.Path == "/config.js":
 		s.serveConfig(w)
+	case r.URL.Path == "/api/profiles":
+		if ok, wait := s.Profiles.Allow(clientIP(r)); !ok {
+			s.metrics.throttledOnce()
+			throttleReply(w, wait)
+			return
+		}
+		s.serveProfiles(w, r)
 	case r.URL.Path == "/api/handle-suggest":
 		if ok, wait := s.Suggest.Allow(clientIP(r)); !ok {
 			s.metrics.throttledOnce()

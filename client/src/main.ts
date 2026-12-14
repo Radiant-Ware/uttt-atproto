@@ -50,6 +50,8 @@ type HistoryEntry = {
 type LeaderRow = { actor: string; rating: number; games: number }
 /** One row of the login page's typeahead. */
 type Suggestion = { did: string; handle: string; displayName?: string }
+/** What we know about how to name an account. */
+type ProfileName = { did: string; handle?: string; displayName?: string }
 
 declare global {
   interface Window {
@@ -84,6 +86,10 @@ let resumable: Matched | null = null
 // Your own move, drawn locally until the actor's position includes it.
 let pendingCell: { board: number; cell: number; mark: 'X' | 'O' } | null = null
 let inFlight: { turn: number; board: number; cell: number } | null = null
+// Names, by DID, from /api/profiles. `asked` keeps a failing lookup from being retried on
+// every render — a name is a nicety and must not become a request loop.
+const names = new Map<string, ProfileName>()
+const askedForName = new Set<string>()
 // Login typeahead: what came back, which row the keyboard is on, and the pending fetch.
 let suggestions: Suggestion[] = []
 let suggestionIndex = -1
@@ -369,6 +375,7 @@ async function openMatch(event: Matched): Promise<void> {
   }
   el('waiting').hidden = true
   matched = event
+  void hydrateNames([event.x, event.o])
   matchConn = rivet.match
     .getOrCreate(['match', event.match_id], {
       params: { token },
@@ -590,7 +597,9 @@ async function refreshCommunity(): Promise<void> {
     communityError = message(err)
   } finally {
     communityLoading = false
-    renderCommunity()
+    // A full render, not just this panel: it is also what asks for the names of the accounts
+    // that just appeared.
+    render()
   }
 }
 
@@ -648,7 +657,7 @@ function renderCommunity(): void {
   emptyHistory.hidden = entries.length > 0 || !community
   emptyHistory.textContent = community ? 'No finished matches yet — the first one lands here when it ends.' : ''
   for (const e of entries) {
-    const who = span('who', shortDid(e.opponent))
+    const who = span('who', nameFor(e.opponent))
     const moves = document.createElement('small')
     moves.textContent = ` · ${e.moves} ${e.moves === 1 ? 'move' : 'moves'}`
     who.append(moves)
@@ -671,7 +680,7 @@ function renderCommunity(): void {
   players.forEach((p, i) => {
     const li = row(
       span('rank', String(i + 1)),
-      span('who', p.actor === me ? `${shortDid(p.actor)} (you)` : shortDid(p.actor)),
+      span('who', p.actor === me ? `${nameFor(p.actor)} (you)` : nameFor(p.actor)),
       span('what', `${p.games} ${p.games === 1 ? 'match' : 'matches'}`),
       span('rating', String(p.rating)),
     )
@@ -680,11 +689,46 @@ function renderCommunity(): void {
   })
 }
 
+/// Display name, then handle, then the DID itself. Every one of these is displayable, which is
+/// why a failure anywhere in the chain is not an error — it is a shorter name.
+function nameFor(did: string): string {
+  const p = names.get(did)
+  if (p?.displayName) return p.displayName
+  if (p?.handle) return p.handle
+  return shortDid(did)
+}
+
+/// Ask for names we do not have yet, in one request. The server caps the batch at ten.
+async function hydrateNames(dids: string[]): Promise<void> {
+  const want: string[] = []
+  for (const did of dids) {
+    if (!did || names.has(did) || askedForName.has(did) || want.includes(did)) continue
+    want.push(did)
+  }
+  if (want.length === 0) return
+  for (const did of want) askedForName.add(did)
+  try {
+    const q = want.slice(0, 10).map((d) => `actors=${encodeURIComponent(d)}`).join('&')
+    const res = await fetch(`/api/profiles?${q}`)
+    if (!res.ok) return
+    const body = (await res.json()) as { profiles?: ProfileName[] }
+    let learnt = false
+    for (const p of body.profiles ?? []) {
+      if (!p?.did) continue
+      names.set(p.did, p)
+      if (p.handle || p.displayName) learnt = true
+    }
+    if (learnt) render()
+  } catch {
+    // A missing name is a DID on screen; that is a shorter name, not a failure to report.
+  }
+}
+
 function render(): void {
   const who = el('who')
   who.textContent = ''
   if (me) {
-    who.append(document.createTextNode(`signed in as ${me} · `))
+    who.append(document.createTextNode(`signed in as ${nameFor(me)} · `))
     const out = document.createElement('button')
     out.type = 'button'
     out.className = 'linkish'
@@ -706,6 +750,13 @@ function render(): void {
   el('start').hidden = !me || Boolean(snapshot)
   if (snapshot) renderBoard()
   renderCommunity()
+  // Names for whoever is on screen: this player, the opponents in their history, the
+  // leaderboard. One batch, cached by the server for ten minutes.
+  void hydrateNames([
+    ...(me ? [me] : []),
+    ...(community?.history.map((e) => e.opponent) ?? []),
+    ...(community?.board.map((p) => p.actor) ?? []),
+  ])
 }
 
 function renderBoard(): void {
