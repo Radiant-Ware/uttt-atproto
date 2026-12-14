@@ -79,6 +79,18 @@
 
       <section id="table" hidden>
         <div id="status" class="status"></div>
+
+        <!-- A finished match offers another one, right under the result: the board is nine
+             squares tall, and buttons below it are below the fold. -->
+        <div id="table-actions" class="table-actions" hidden>
+          <p id="rematch-note" class="hint" hidden></p>
+          <button id="resign" type="button" hidden>Resign</button>
+          <button id="rematch" type="button">Rematch</button>
+          <button id="rematch-accept" type="button" hidden>Accept rematch</button>
+          <button id="rematch-decline" type="button" hidden>No thanks</button>
+          <button id="leave-table" type="button">Back to the lobby</button>
+        </div>
+
         <div id="board" class="board" aria-label="ultimate tic-tac-toe board"></div>
       </section>
 

@@ -29,7 +29,10 @@ in is lit; the actor refuses anything else, and it refuses the wrong player too 
 out of turn." Refresh the other window mid-game: "it comes back where it was; the actor holds
 the moves, not the browser."
 
-**0:55 — end it.** Resign (fastest) or play to a line. The status line reads the result and
+**0:55 — end it.** Resign (fastest) or play to a line. The result and two buttons sit right
+under it: *Rematch* and *Back to the lobby*. Press Rematch in the other window too and one of
+you gets an offer the other can accept — the same challenge machinery, pointed at the player you
+just finished with. The status line reads the result and
 `· result published`: each browser wrote a receipt into its own repository.
 
 **1:05 — the evidence.** Scroll to *your standing* and *your matches*. "Rating 1184, one match,

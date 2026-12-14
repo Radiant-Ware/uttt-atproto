@@ -19,7 +19,7 @@ browser ──OAuth──▶ your PDS ──service token──▶ match actor (
 | | where |
 |---|---|
 | who you are | your atproto DID. No accounts, no passwords, no user table. |
-| who you play | a stranger from the queue, or somebody you **challenge** by handle |
+| who you play | a stranger from the queue, somebody you **challenge** by handle, or a **rematch** against the last opponent |
 | who wins | the **match actor**, a Rivet actor in Rust that referees every move |
 | the evidence | a **result receipt** you write into your own repository when a match ends |
 | ratings and leaderboard | a fold over those receipts, computed on read — nothing is stored |

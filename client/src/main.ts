@@ -144,6 +144,9 @@ async function boot(): Promise<void> {
       })
   })
   el('withdraw').addEventListener('click', () => void withdrawChallenge())
+  el('rematch').addEventListener('click', () => void rematch())
+  el('leave-table').addEventListener('click', () => leaveTable())
+  el('resign').addEventListener('click', () => void resignMatch())
   el('start').addEventListener('click', () => {
     startPlaying().catch((err: unknown) => showNotice(`Could not start a game: ${message(err)}`))
   })
@@ -344,6 +347,23 @@ async function didFor(value: string): Promise<string> {
   return res.data.did
 }
 
+/// Invite a DID to a match. Used by the challenge form and by the rematch button, which is the
+/// same invitation to the same opponent.
+async function sendChallenge(to: string): Promise<boolean> {
+  if (!me) return false
+  if (to === me) throw new Error('that is you')
+  const conn = await ensureQueue()
+  const res = await conn.action({ name: 'challenge', args: [{ to }] })
+  if (res?.waiting && res.id) {
+    sentChallenge = { id: res.id, to }
+    void hydrateNames([to])
+    void pollChallenge(res.id, to)
+    return true
+  }
+  // The other player was already waiting, or had challenged us: a match came back instead.
+  return false
+}
+
 async function onChallenge(ev: Event): Promise<void> {
   ev.preventDefault()
   if (!me) return
@@ -353,22 +373,71 @@ async function onChallenge(ev: Event): Promise<void> {
   el<HTMLButtonElement>('challenge-button').setAttribute('disabled', 'true')
   try {
     const to = await didFor(value)
-    if (to === me) throw new Error('that is you')
-    const conn = await ensureQueue()
-    const res = await conn.action({ name: 'challenge', args: [{ to }] })
+    await sendChallenge(to)
     input.value = ''
-    if (res?.waiting && res.id) {
-      sentChallenge = { id: res.id, to }
-      void hydrateNames([to])
-      // The answer may arrive while this socket is asleep or replaced; ask until it is.
-      void pollChallenge(res.id, to)
-    }
-    render()
   } catch (err) {
     showNotice(`Could not send the challenge: ${message(err)}`)
   } finally {
     el<HTMLButtonElement>('challenge-button').removeAttribute('disabled')
+    render()
   }
+}
+
+/// Give the match up. The actor knew how; the page never offered it.
+async function resignMatch(): Promise<void> {
+  if (!matchConn || !snapshot || snapshot.result !== 'ongoing') return
+  el<HTMLButtonElement>('resign').setAttribute('disabled', 'true')
+  try {
+    const res: MoveResponse = await matchConn.action({ name: 'resign', args: [] })
+    if (res?.snapshot) snapshot = res.snapshot
+    if (!res?.played) showNotice(res?.reason ?? 'the resignation was refused')
+  } catch (err) {
+    showNotice(`Could not resign: ${message(err)}`)
+  } finally {
+    el<HTMLButtonElement>('resign').removeAttribute('disabled')
+    render()
+  }
+}
+
+/// Ask the player on the other side of the finished match for another one.
+async function rematch(): Promise<void> {
+  const opponent = opponentOf()
+  if (!opponent) return
+  el<HTMLButtonElement>('rematch').setAttribute('disabled', 'true')
+  try {
+    const waiting = await sendChallenge(opponent)
+    if (!waiting) showNotice('They were already looking for a game — the rematch should open.')
+  } catch (err) {
+    showNotice(`Could not ask for a rematch: ${message(err)}`)
+  } finally {
+    el<HTMLButtonElement>('rematch').removeAttribute('disabled')
+    render()
+  }
+}
+
+/// Leave the finished table. The match is over; the lobby is where the next one starts.
+function leaveTable(): void {
+  if (matchConn) {
+    try {
+      matchConn.close?.()
+    } catch {
+      // the socket may already be gone
+    }
+  }
+  matchConn = null
+  snapshot = null
+  matched = null
+  pendingCell = null
+  inFlight = null
+  clearResume()
+  render()
+  void ensureQueue().catch(() => undefined)
+}
+
+/// The DID on the other side of the match on screen.
+function opponentOf(): string | null {
+  if (!snapshot || !me) return null
+  return snapshot.you === 'X' ? snapshot.o : snapshot.x
 }
 
 async function answerChallenge(id: string, accept: boolean): Promise<void> {
@@ -885,6 +954,7 @@ function render(): void {
     resume.textContent = `Resume the game you were in (${resumable?.role === 'X' ? 'as X' : 'as O'})`
   }
   el('table').hidden = !snapshot
+  renderTableActions()
   renderInvitations()
   el('start').hidden = !me || Boolean(snapshot)
   if (snapshot) renderBoard()
@@ -896,6 +966,47 @@ function render(): void {
     ...(community?.history.map((e) => e.opponent) ?? []),
     ...(community?.board.map((p) => p.actor) ?? []),
   ])
+}
+
+/// What a finished match offers: another one against the same player, and a way out.
+function renderTableActions(): void {
+  const bar = el('table-actions')
+  const snap = snapshot
+  bar.hidden = !snap || !me
+  if (!snap) return
+
+  const over = snap.result !== 'ongoing'
+  // While the match is on, the only action is giving it up. Afterwards it is the offer of
+  // another one, and the way out of the table.
+  el('resign').hidden = over
+  el('rematch').hidden = true
+  el('rematch-accept').hidden = true
+  el('rematch-decline').hidden = true
+  el('rematch-note').hidden = true
+  el('leave-table').hidden = !over
+  if (!over) return
+
+  const opponent = opponentOf()
+  // An invitation from the other player *is* the rematch offer: they asked first.
+  const offer = opponent ? invitations.find((i) => i.from === opponent) : undefined
+  const waitingOn = opponent && sentChallenge && sentChallenge.to === opponent ? sentChallenge : null
+
+  const note = el('rematch-note')
+  note.hidden = !offer && !waitingOn
+  if (offer && opponent) {
+    note.textContent = `${nameFor(opponent)} wants a rematch.`
+  } else if (waitingOn && opponent) {
+    note.textContent = `Rematch offered — waiting for ${nameFor(opponent)} to accept…`
+  }
+
+  el('rematch').hidden = Boolean(offer) || Boolean(waitingOn)
+  el('rematch-accept').hidden = !offer
+  el('rematch-decline').hidden = !offer
+  if (offer) {
+    el('rematch-accept').onclick = () => void answerChallenge(offer.id, true)
+    el('rematch-decline').onclick = () => void answerChallenge(offer.id, false)
+  }
+  el('leave-table').hidden = false
 }
 
 /// The lobby's two kinds of pending business: invitations someone sent this player, and the
