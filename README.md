@@ -75,6 +75,31 @@ go test ./...                     # the atproto side
 Store tests need a database with the migrations applied: `TEST_DATABASE_URL=… go test ./...`
 skips rather than fails when it is unset.
 
+## Performance
+
+`cargo bench -p uttt-rules` measures the operations the server actually performs, not the API
+surface: `fingerprint` (computed on every move, because it is the transcript in the state
+event), `replay` (per move — the conformance suite and any reindex), `legal`, `play`, and `new`.
+Each case is warmed up, has its iteration count calibrated, is sampled nine times, and reports
+the best sample with its spread; `-- --json` prints the same numbers as one object, which is
+what a diff between two commits should compare.
+
+```
+case               best ns/unit  spread        units/s
+fingerprint             1270.14    15.5%         787,317
+legal                     56.22    10.1%      17,786,547
+play                     138.17     7.1%       7,237,613
+replay (per move)         37.34     3.6%      26,783,983
+new                        2.92    15.5%     342,733,274
+```
+
+Two things that table says, and one it does not: `fingerprint` is the expensive call by an
+order of magnitude — a SHA-256 over the position plus a hex `String` — and it runs once per
+move, which is affordable for a two-player board game and would not be for a search; `replay`
+is cheaper per move than `play` because it never calls `legal`, and the `play` case jumps
+across 2,000 positions where `replay` walks one game's memory. It does **not** measure the
+actor, the store, or the network.
+
 ## The rules
 
 RULESET-1, the canonical ruleset: a sub-board is **closed** once it is won or full; being sent

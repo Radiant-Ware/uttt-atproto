@@ -121,6 +121,24 @@ jobs:
       - name: test
         run: cargo test --locked
 
+      # The benchmark panics on a terminal position, and clippy cannot see that. Running it is
+      # also how the label drift ("moves" that were legal options) would have been caught. The
+      # numbers are noise on a shared runner; the assertion is only that the work happened.
+      - name: benchmark
+        run: |
+          cargo bench -q -p uttt-rules --bench bench -- --json > bench.json
+          cat bench.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open("bench.json"))
+          assert d["cases"], "the benchmark reported no cases"
+          moves, games = d["moves"], d["games"]
+          assert 0 < moves < 81 * games, f"implausible move count: {moves} for {games} games"
+          for c in d["cases"]:
+              assert c["min_ns_per_unit"] > 0, f"{c['case']} measured nothing"
+          print(f"bench ok: {games} games, {moves} moves, {len(d['cases'])} cases")
+          PY
+
       # The determinism check the Go engine used to carry: replaying the recorded 57-move
       # game must produce the same fingerprint every time. One run is in the suite above;
       # this repeats it, which is what the old `-count=50` did.
