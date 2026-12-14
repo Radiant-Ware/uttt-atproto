@@ -37,7 +37,7 @@ const openMatch = (token) =>
   client.match
     .getOrCreate(['match', event.match_id], {
       params: { token },
-      createWithInput: { x: event.x, o: event.o },
+      createWithInput: { match_id: event.match_id, x: event.x, o: event.o },
     })
     .connect()
 

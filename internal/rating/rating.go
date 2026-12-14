@@ -24,7 +24,11 @@ type Receipt struct {
 	Outcome    string
 	Moves      int
 	Transcript string
-	EndedAt    time.Time
+	// Signature is the actor's signature over the receipt, and Verified says whether it
+	// checked out. A receipt that is not verified is not evidence, whatever it claims.
+	Signature string
+	Verified  bool
+	EndedAt   time.Time
 }
 
 // Status is what two receipts of one match add up to.
@@ -109,6 +113,14 @@ func classify(id string, rs []Receipt) Match {
 	}
 	m.Outcome, m.Moves, m.Transcript = first.Outcome, first.Moves, first.Transcript
 
+	// A receipt nobody can verify is not evidence, so it cannot confirm anything — including
+	// itself. This is the case a forgery lands in.
+	for _, r := range rs {
+		if !r.Verified {
+			m.Status = Flagged
+			return m
+		}
+	}
 	if len(rs) != 2 {
 		if len(rs) > 2 {
 			m.Status = Flagged

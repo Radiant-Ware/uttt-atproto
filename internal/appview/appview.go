@@ -7,6 +7,8 @@ package appview
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +26,7 @@ import (
 	"github.com/radiant-ware/uttt-atproto/internal/game"
 	"github.com/radiant-ware/uttt-atproto/internal/pds"
 	"github.com/radiant-ware/uttt-atproto/internal/rating"
+	"github.com/radiant-ware/uttt-atproto/internal/receipt"
 	"github.com/radiant-ware/uttt-atproto/internal/rules"
 	"github.com/radiant-ware/uttt-atproto/internal/store"
 )
@@ -79,6 +82,9 @@ type Server struct {
 	WebDir string
 	// Rivet is optional; without it the page is served but cannot start a game.
 	Rivet *Rivet
+	// ReceiptKey verifies the match actor's signature on result receipts. Nil means no
+	// receipt can be verified, so none is rated: better than rating an assertion.
+	ReceiptKey ed25519.PublicKey
 }
 
 // New returns a server over src.
@@ -143,6 +149,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.URL.Path == "/receipt-key.json":
+		s.serveReceiptKey(w)
 	case r.URL.Path == "/healthz":
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
@@ -589,6 +597,32 @@ type getLeaderboardPlayer struct {
 	Games  int    `json:"games"`
 }
 
+// serveReceiptKey publishes the public half of the actor's signing key, so a third party can
+// check a receipt without asking this service whether to believe it.
+func (s *Server) serveReceiptKey(w http.ResponseWriter) {
+	if len(s.ReceiptKey) != ed25519.PublicKeySize {
+		writeError(w, http.StatusNotFound, "NotFound", "this deployment publishes no receipt key")
+		return
+	}
+	writeJSON(w, map[string]string{
+		"algorithm": "ed25519",
+		"publicKey": base64.RawURLEncoding.EncodeToString(s.ReceiptKey),
+		"statement": receipt.Version,
+	})
+}
+
+// verified marks each receipt with whether its signature checks out. Everything downstream —
+// pairing, ratings, the leaderboard — only believes what came back verified.
+func (s *Server) verified(rs []rating.Receipt) []rating.Receipt {
+	out := make([]rating.Receipt, len(rs))
+	for i, r := range rs {
+		r.Verified = len(s.ReceiptKey) == ed25519.PublicKeySize &&
+			receipt.Verify(s.ReceiptKey, r.Match, r.Outcome, r.Moves, r.Transcript, r.Signature) == nil
+		out[i] = r
+	}
+	return out
+}
+
 func (s *Server) getResults(ctx context.Context, w http.ResponseWriter, actor string, limit int) {
 	if actor == "" {
 		writeError(w, http.StatusBadRequest, "InvalidRequest", "actor is required")
@@ -602,6 +636,7 @@ func (s *Server) getResults(ctx context.Context, w http.ResponseWriter, actor st
 		writeError(w, http.StatusInternalServerError, "InternalServerError", err.Error())
 		return
 	}
+	receipts = s.verified(receipts)
 	// Matches come back oldest first, which is the order a rating folds in; the player's
 	// history reads newest first.
 	matches := rating.Matches(receipts)
@@ -637,7 +672,7 @@ func (s *Server) standing(ctx context.Context) (map[string]*rating.Standing, err
 	if err != nil {
 		return nil, err
 	}
-	return rating.Table(rating.Matches(receipts)), nil
+	return rating.Table(rating.Matches(s.verified(receipts))), nil
 }
 
 func (s *Server) getProfile(ctx context.Context, w http.ResponseWriter, actor string) {
@@ -679,6 +714,12 @@ func (s *Server) getLeaderboard(ctx context.Context, w http.ResponseWriter, limi
 	}
 	players := make([]getLeaderboardPlayer, 0, len(table))
 	for _, st := range table {
+		if st.Games == 0 {
+			// Nothing rated. A flagged or abandoned-only history is visible on the profile,
+			// but a leaderboard of people who have played nothing is noise — and it is what
+			// a forged match would otherwise put there.
+			continue
+		}
 		players = append(players, getLeaderboardPlayer{
 			Actor: st.Actor, Rating: int(math.Round(st.Rating)), Games: st.Games,
 		})

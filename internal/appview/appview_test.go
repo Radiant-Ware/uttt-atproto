@@ -2,6 +2,7 @@ package appview
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -119,6 +120,7 @@ func call(t *testing.T, srv *Server, path string, params map[string]string) (*ht
 func server(t *testing.T, src Source) *Server {
 	s := New(src)
 	s.now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
+	s.ReceiptKey = testKey.Public().(ed25519.PublicKey)
 	return s
 }
 

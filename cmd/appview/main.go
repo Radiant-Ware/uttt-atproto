@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/radiant-ware/uttt-atproto/internal/appview"
+	"github.com/radiant-ware/uttt-atproto/internal/receipt"
 	"github.com/radiant-ware/uttt-atproto/internal/store"
 )
 
@@ -37,6 +38,7 @@ func main() {
 		rivetAdmin  = flag.String("rivet-admin-token", os.Getenv("RIVET_ADMIN_TOKEN"), "control plane admin token (never leaves the server)")
 		rivetNS     = flag.String("rivet-namespace", envOr("RIVET_NAMESPACE", "default"), "control plane namespace")
 		rivetPublic = flag.String("rivet-public-url", os.Getenv("RIVET_PUBLIC_URL"), "what the browser connects to")
+		receiptKey  = flag.String("receipt-key", os.Getenv("UTTT_RECEIPT_PUBKEY"), "base64url ed25519 key that verifies result receipts")
 	)
 	flag.Parse()
 	if *dbURL == "" {
@@ -55,6 +57,15 @@ func main() {
 	handler := appview.New(st)
 	handler.PublicURL = strings.TrimSuffix(*public, "/")
 	handler.WebDir = *web
+	if *receiptKey != "" {
+		pub, err := receipt.PublicKey(*receiptKey)
+		if err != nil {
+			log.Fatalf("appview: receipt key: %v", err)
+		}
+		handler.ReceiptKey = pub
+	} else {
+		log.Printf("appview: no UTTT_RECEIPT_PUBKEY; result receipts cannot be verified and will not be rated")
+	}
 	if *rivetAPI != "" && *rivetAdmin != "" {
 		handler.Rivet = &appview.Rivet{
 			API:        *rivetAPI,

@@ -2,12 +2,29 @@ package appview
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/radiant-ware/uttt-atproto/internal/rating"
+	"github.com/radiant-ware/uttt-atproto/internal/receipt"
 )
+
+// The key the test server verifies with, and its private half, which stands in for the match
+// actor. Every receipt in these tests is signed with it, exactly as the actor would.
+var testSeed = func() []byte {
+	s, _ := base64.RawURLEncoding.DecodeString("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+	return s
+}()
+
+var testKey = ed25519.NewKeyFromSeed(testSeed)
+
+func sign(match, outcome string, moves int, transcript string) string {
+	return base64.RawURLEncoding.EncodeToString(
+		ed25519.Sign(testKey, receipt.Statement(match, outcome, moves, transcript)))
+}
 
 const (
 	alice = "did:plc:alice"
@@ -15,12 +32,13 @@ const (
 	carol = "did:plc:carol"
 )
 
-func receipt(author, match, opponent, role, outcome, transcript string, moves, min int) rating.Receipt {
+func aReceipt(author, match, opponent, role, outcome, transcript string, moves, min int) rating.Receipt {
 	return rating.Receipt{
 		URI: "at://" + author + "/net.radiantware.uttt.result/" + match,
 		CID: "bafy" + match, Author: author, Match: match, Opponent: opponent,
 		Role: role, Outcome: outcome, Moves: moves, Transcript: transcript,
-		EndedAt: time.Date(2026, 12, 13, 12, min, 0, 0, time.UTC),
+		Signature: sign(match, outcome, moves, transcript),
+		EndedAt:   time.Date(2026, 12, 13, 12, min, 0, 0, time.UTC),
 	}
 }
 
@@ -30,11 +48,11 @@ func withReceipts(t *testing.T) *fixtureSource {
 	t.Helper()
 	return newFixture(t, func(s *fixtureSource) {
 		s.receipts = []rating.Receipt{
-			receipt(alice, "m1", bob, "X", "xWins", "h1", 7, 10),
-			receipt(bob, "m1", alice, "O", "xWins", "h1", 7, 11),
-			receipt(alice, "m2", carol, "O", "draw", "h2", 81, 20),
-			receipt(alice, "m3", bob, "X", "xWins", "h3", 5, 30),
-			receipt(bob, "m3", alice, "O", "xWins", "h4", 5, 31),
+			aReceipt(alice, "m1", bob, "X", "xWins", "h1", 7, 10),
+			aReceipt(bob, "m1", alice, "O", "xWins", "h1", 7, 11),
+			aReceipt(alice, "m2", carol, "O", "draw", "h2", 81, 20),
+			aReceipt(alice, "m3", bob, "X", "xWins", "h3", 5, 30),
+			aReceipt(bob, "m3", alice, "O", "xWins", "h4", 5, 31),
 		}
 	})
 }
@@ -176,3 +194,51 @@ func TestReceiptQueriesOnAnEmptyIndex(t *testing.T) {
 }
 
 var _ = context.Background
+
+func TestAnUnsignedReceiptIsFlaggedAndRatedByNobody(t *testing.T) {
+	// Exactly the forgery: a hand-written record claiming a win against a player who never
+	// played. No signature means no evidence, so it cannot confirm itself.
+	srv := server(t, newFixture(t, func(s *fixtureSource) {
+		s.receipts = []rating.Receipt{{
+			URI: "at://" + alice + "/net.radiantware.uttt.result/m-fake", CID: "bafyfake",
+			Author: alice, Match: "m-fake", Opponent: bob, Role: "X", Outcome: "xWins",
+			Moves: 41, Transcript: "0000000000000000000000000000000000000000000000000000000000000000",
+			EndedAt: time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
+		}}
+	}))
+	_, body := call(t, srv, "/xrpc/net.radiantware.uttt.getResults", map[string]string{"actor": alice})
+	results := body["results"].([]any)
+	if len(results) != 1 || results[0].(map[string]any)["status"] != "flagged" {
+		t.Fatalf("an unsigned receipt must come back flagged: %v", results)
+	}
+	_, profile := call(t, srv, "/xrpc/net.radiantware.uttt.getProfile", map[string]string{"actor": alice})
+	if profile["rating"] != float64(1200) || profile["games"] != float64(0) {
+		t.Fatalf("an unsigned receipt moved the rating: %v", profile)
+	}
+	_, board := call(t, srv, "/xrpc/net.radiantware.uttt.getLeaderboard", nil)
+	if players := board["players"].([]any); len(players) != 0 {
+		t.Fatalf("the leaderboard listed a forged match: %v", players)
+	}
+}
+
+func TestTheReceiptKeyIsPublished(t *testing.T) {
+	srv := server(t, newFixture(t, nil))
+	rec, body := call(t, srv, "/receipt-key.json", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if body["algorithm"] != "ed25519" || body["statement"] != "uttt.receipt/v1" {
+		t.Fatalf("key document %v", body)
+	}
+	if body["publicKey"] != base64.RawURLEncoding.EncodeToString(testKey.Public().(ed25519.PublicKey)) {
+		t.Errorf("published key %v does not match the key the server verifies with", body["publicKey"])
+	}
+	// With no key configured the endpoint says so rather than publishing an empty one.
+	bare := newFixture(t, nil)
+	s := New(bare)
+	s.now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
+	rec, _ = call(t, s, "/receipt-key.json", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unconfigured key: status %d", rec.Code)
+	}
+}

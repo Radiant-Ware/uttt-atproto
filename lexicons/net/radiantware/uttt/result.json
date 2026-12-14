@@ -64,6 +64,10 @@
             "type": "string",
             "format": "datetime",
             "description": "When the author's client saw the match end. It is the author's clock, so a small difference between the two receipts of one match is expected."
+          },
+          "signature": {
+            "type": "string",
+            "description": "The match actor's Ed25519 signature (base64url, no padding) over the fixed statement uttt.receipt/v1, the match id, the outcome, the move count and the transcript, one per line. Anyone can write a result record; only the actor can produce this, so a receipt without a valid signature is not evidence and is not rated. Records written before this field existed have none, and are treated the same way."
           }
         }
       }

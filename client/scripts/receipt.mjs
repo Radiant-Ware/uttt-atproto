@@ -81,7 +81,7 @@ console.log('matched:', event.match_id, '| x:', event.x === x.did, '| o:', event
 if (event.match_id !== second.match_id) throw new Error('the two players were given different matches')
 
 const open = (who) => client.match
-  .getOrCreate(['match', event.match_id], { params: { token: who.serviceToken }, createWithInput: { x: event.x, o: event.o } })
+  .getOrCreate(['match', event.match_id], { params: { token: who.serviceToken }, createWithInput: { match_id: event.match_id, x: event.x, o: event.o } })
   .connect()
 const mx = open(x)
 const mo = open(o)
@@ -100,6 +100,8 @@ const final = resigned.snapshot
 console.log('final:', final.result, '| moves', final.moves, '| transcript', final.transcript)
 if (final.result === 'ongoing') throw new Error('the match did not end')
 if (!/^[0-9a-f]{64}$/.test(final.transcript)) throw new Error('the actor did not hand out a fingerprint')
+if (!final.receipt) throw new Error('the actor did not sign the receipt — is UTTT_RECEIPT_KEY set?')
+console.log('receipt signature:', final.receipt.slice(0, 16) + '…')
 
 const write = (who, role, opponent, snapshot, lie = false) => json(`${PDS}/xrpc/com.atproto.repo.putRecord`, {
   method: 'POST',
@@ -117,6 +119,8 @@ const write = (who, role, opponent, snapshot, lie = false) => json(`${PDS}/xrpc/
       moves: snapshot.moves,
       transcript: lie ? snapshot.transcript.replace(/^./, (c) => (c === '0' ? '1' : '0')) : snapshot.transcript,
       endedAt: new Date().toISOString(),
+      // The actor's signature is the evidence; without it the service rates nothing.
+      ...(snapshot.receipt ? { signature: snapshot.receipt } : {}),
     },
   }),
 })

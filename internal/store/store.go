@@ -313,8 +313,8 @@ func (s *Store) PutResult(ctx context.Context, uri, cid string, value lexicon.Re
 		return false, fmt.Errorf("store: result %s endedAt %q: %w", uri, value.EndedAt, err)
 	}
 	if _, err := s.pool.Exec(ctx, `
-		insert into results (at_uri, cid, author, match, opponent, role, outcome, moves, transcript, ended_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		insert into results (at_uri, cid, author, match, opponent, role, outcome, moves, transcript, signature, ended_at)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		on conflict (author, match) do update set
 			at_uri     = excluded.at_uri,
 			cid        = excluded.cid,
@@ -323,10 +323,11 @@ func (s *Store) PutResult(ctx context.Context, uri, cid string, value lexicon.Re
 			outcome    = excluded.outcome,
 			moves      = excluded.moves,
 			transcript = excluded.transcript,
+			signature  = excluded.signature,
 			ended_at   = excluded.ended_at,
 			indexed_at = now()`,
 		uri, cid, pds.AuthorOf(uri), value.Match, value.Opponent, value.Role, value.Outcome,
-		value.Moves, value.Transcript, ended); err != nil {
+		value.Moves, value.Transcript, value.Signature, ended); err != nil {
 		return false, fmt.Errorf("store: put result %s: %w", uri, err)
 	}
 	return true, nil
@@ -341,7 +342,7 @@ func (s *Store) DeleteResult(ctx context.Context, uri string) error {
 	return nil
 }
 
-const resultColumns = `at_uri, cid, author, match, opponent, role, outcome, moves, transcript, ended_at`
+const resultColumns = `at_uri, cid, author, match, opponent, role, outcome, moves, transcript, signature, ended_at`
 
 func scanReceipts(rows pgx.Rows) ([]rating.Receipt, error) {
 	defer rows.Close()
@@ -349,7 +350,7 @@ func scanReceipts(rows pgx.Rows) ([]rating.Receipt, error) {
 	for rows.Next() {
 		var r rating.Receipt
 		if err := rows.Scan(&r.URI, &r.CID, &r.Author, &r.Match, &r.Opponent, &r.Role,
-			&r.Outcome, &r.Moves, &r.Transcript, &r.EndedAt); err != nil {
+			&r.Outcome, &r.Moves, &r.Transcript, &r.Signature, &r.EndedAt); err != nil {
 			return nil, fmt.Errorf("store: scan result: %w", err)
 		}
 		out = append(out, r)

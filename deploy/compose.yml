@@ -35,6 +35,9 @@ services:
       RIVET_ADMIN_TOKEN: ${RIVET_ADMIN_TOKEN:?set RIVET_ADMIN_TOKEN in .env}
       RIVET_NAMESPACE: default
       RIVET_PUBLIC_URL: https://rivet.wickd.xyz
+      # The public half of the actor's receipt key. Without it the appview cannot verify a
+      # receipt, and an unverified receipt is not rated — which is the safe failure.
+      UTTT_RECEIPT_PUBKEY: ${UTTT_RECEIPT_PUBKEY:-}
     volumes:
       - ./web:/web:ro
     command: ["-addr", "127.0.0.1:8090", "-web", "/web", "-public-url", "https://uttt.wickd.xyz"]
@@ -106,6 +109,10 @@ services:
       RIVET_POOL: default
       UTTT_AUD: did:web:uttt.wickd.xyz#uttt_game
       UTTT_LXM: net.radiantware.uttt.match
+      # The actor's signing seed: it signs each finished match's receipt so a record in a
+      # player's repository can be checked against what the actor decided. Never served to a
+      # client, and the appview only gets the public half.
+      UTTT_RECEIPT_KEY: ${UTTT_RECEIPT_KEY:-}
     depends_on:
       - rivet-engine
 

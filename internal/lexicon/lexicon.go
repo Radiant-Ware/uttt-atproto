@@ -60,5 +60,9 @@ type Result struct {
 	Outcome    string `json:"outcome" cbor:"outcome"`
 	Moves      int    `json:"moves" cbor:"moves"`
 	Transcript string `json:"transcript" cbor:"transcript"`
-	EndedAt    string `json:"endedAt" cbor:"endedAt"`
+	// Signature is the match actor's signature over the receipt's statement. Optional in the
+	// schema because records written before it existed cannot gain one, and required in
+	// practice because a receipt without a valid one is not believed.
+	Signature string `json:"signature,omitempty" cbor:"signature,omitempty"`
+	EndedAt   string `json:"endedAt" cbor:"endedAt"`
 }

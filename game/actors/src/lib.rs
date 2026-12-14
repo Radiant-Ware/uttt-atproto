@@ -22,10 +22,12 @@ use crate::state::Match as MatchState;
 
 pub use crate::queue::{Enqueue, Leave, Matched, QueueActor};
 
-/// Create input: the two DIDs. Known before the first connection, so the actor can refuse
-/// anyone who is not in the match.
+/// Create input: the match id and the two DIDs. Known before the first connection, so the
+/// actor can refuse anyone who is not in the match, and so a receipt can be signed over the
+/// match it belongs to.
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]
 pub struct MatchInput {
+    pub match_id: String,
     pub x: String,
     pub o: String,
 }
@@ -51,6 +53,9 @@ pub struct Snapshot {
     /// RULESET-1 fingerprint of the position: the transcript a result receipt names, so both
     /// players' receipts carry the same hash without either trusting the other's copy.
     pub transcript: String,
+    /// The actor's signature over this match's receipt, once the match is over. A receipt
+    /// without a valid one is not evidence: anyone can write a record claiming anything.
+    pub receipt: Option<String>,
     /// The sub-board the player to move must play in; absent means a free move.
     pub next_board: Option<u8>,
     /// Whether each player currently has a connection. A game waits for one who left.
@@ -60,6 +65,17 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn of(m: &MatchState, did: &str, x_online: bool, o_online: bool) -> Snapshot {
+        Self::with_match(m, "", did, x_online, o_online)
+    }
+
+    /// The snapshot a client sees, including the receipt signature when the match is over.
+    pub fn with_match(
+        m: &MatchState,
+        match_id: &str,
+        did: &str,
+        x_online: bool,
+        o_online: bool,
+    ) -> Snapshot {
         Snapshot {
             x: m.x.clone(),
             o: m.o.clone(),
@@ -74,6 +90,7 @@ impl Snapshot {
             result: result_of(&m.state.result),
             moves: m.moves.len(),
             transcript: rules::fingerprint(&m.state),
+            receipt: signature_for(match_id, m),
             next_board: match m.state.next {
                 rules::Next::Forced(b) if m.state.is_open(b) => Some(b as u8),
                 _ => None,
@@ -87,7 +104,7 @@ impl Snapshot {
 /// Snapshot from an already-locked state, so presence and position come from one read.
 fn snapshot_locked(inner: &Inner, did: &str) -> Snapshot {
     let (x_online, o_online) = presence(inner);
-    Snapshot::of(&inner.game, did, x_online, o_online)
+    Snapshot::with_match(&inner.game, &inner.match_id, did, x_online, o_online)
 }
 
 /// Who has a live connection right now.
@@ -149,12 +166,50 @@ pub struct StateChanged {
     pub moves: usize,
     /// The transcript for a result receipt; see `Snapshot::transcript`.
     pub transcript: String,
+    /// The receipt signature; see `Snapshot::receipt`.
+    pub receipt: Option<String>,
     /// Everything a client needs to redraw without asking again. Omitting the forced board
     /// here left the other player believing every board was playable until their next move
     /// was refused — the bug a play test found.
     pub next_board: Option<u8>,
     pub x_online: bool,
     pub o_online: bool,
+}
+
+/// The bytes an actor signs for a finished match. Fixed layout, newline separated, no field a
+/// client can influence except by writing a different receipt — which then fails to verify.
+pub fn receipt_statement(match_id: &str, outcome: &str, moves: usize, transcript: &str) -> String {
+    format!("uttt.receipt/v1\n{match_id}\n{outcome}\n{moves}\n{transcript}")
+}
+
+/// The signing key, from `UTTT_RECEIPT_KEY` (base64url, 32 bytes). Absent means the actor
+/// plays but signs nothing: the receipts still reach the network and are not believed, which
+/// is the honest outcome for a deployment that never configured a key.
+fn signing_key() -> Option<ed25519_dalek::SigningKey> {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let encoded = std::env::var("UTTT_RECEIPT_KEY").ok()?;
+    let bytes = URL_SAFE_NO_PAD.decode(encoded.trim()).ok()?;
+    let seed: [u8; 32] = bytes.try_into().ok()?;
+    Some(ed25519_dalek::SigningKey::from_bytes(&seed))
+}
+
+/// The receipt signature for a finished match, or None while it is still in play.
+fn signature_for(match_id: &str, m: &MatchState) -> Option<String> {
+    if !m.state.over() || match_id.is_empty() {
+        return None;
+    }
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use ed25519_dalek::Signer;
+    let key = signing_key()?;
+    let statement = receipt_statement(
+        match_id,
+        &result_of(&m.state.result),
+        m.moves.len(),
+        &rules::fingerprint(&m.state),
+    );
+    Some(URL_SAFE_NO_PAD.encode(key.sign(statement.as_bytes()).to_bytes()))
 }
 
 /// The event a change produces, from the same read as the snapshot so the two cannot disagree.
@@ -167,6 +222,7 @@ fn state_event(inner: &Inner) -> StateChanged {
         result: result_of(&inner.game.state.result),
         moves: inner.game.moves.len(),
         transcript: rules::fingerprint(&inner.game.state),
+        receipt: signature_for(&inner.match_id, &inner.game),
         next_board: match inner.game.state.next {
             rules::Next::Forced(b) if inner.game.state.is_open(b) => Some(b as u8),
             _ => None,
@@ -217,6 +273,7 @@ impl Action for Resign {
 }
 
 struct Inner {
+    match_id: String,
     game: MatchState,
     /// conn id -> DID, filled in by `on_connect` after the token was verified.
     conns: HashMap<String, String>,
@@ -238,6 +295,11 @@ impl Actor for MatchActor {
         let input: MatchInput = ctx.input()?;
         if input.x.is_empty() || input.o.is_empty() || input.x == input.o {
             bail!("match needs two distinct players");
+        }
+        // The id the players were told when they were paired. A receipt is signed over it, so
+        // it cannot be moved to another match later.
+        if input.match_id.is_empty() {
+            bail!("match needs an id");
         }
 
         ctx.sql()
@@ -270,6 +332,7 @@ impl Actor for MatchActor {
         }
         Ok(Self {
             inner: Mutex::new(Inner {
+                match_id: input.match_id.clone(),
                 game: MatchState::from_moves(input.x, input.o, moves),
                 conns: HashMap::new(),
             }),
@@ -509,6 +572,7 @@ mod tests {
         let mut m = MatchState::new(X, O);
         m.play(X, rules::Pos::new(0, 0)).unwrap();
         let inner = Inner {
+            match_id: "m-1".into(),
             game: m,
             conns: HashMap::new(),
         };
@@ -517,6 +581,28 @@ mod tests {
             snapshot_locked(&inner, X).transcript
         );
         assert_eq!(state_event(&inner).moves, 1);
+    }
+
+    #[test]
+    fn signs_a_receipt_with_a_known_key() {
+        use base64::Engine;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use ed25519_dalek::Signer;
+        let seed: [u8; 32] = core::array::from_fn(|i| i as u8);
+        let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let statement = receipt_statement(
+            "m-1797208669891028209",
+            "oWins",
+            2,
+            "817f37ba77a7e6defb80721814f806485d996b855fb526cfe366a148a0b41bb5",
+        );
+        let signature = URL_SAFE_NO_PAD.encode(key.sign(statement.as_bytes()).to_bytes());
+        println!("SIGNATURE={signature}");
+        assert_eq!(signature.len(), 86, "64 bytes is 86 base64url characters");
+        assert_eq!(
+            statement,
+            "uttt.receipt/v1\nm-1797208669891028209\noWins\n2\n817f37ba77a7e6defb80721814f806485d996b855fb526cfe366a148a0b41bb5"
+        );
     }
 
     #[test]

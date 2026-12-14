@@ -20,7 +20,7 @@ func receipt(author, match, opponent, role, outcome, transcript string, moves, m
 	return Receipt{
 		URI: "at://" + author + "/net.radiantware.uttt.result/" + match, CID: "bafy",
 		Author: author, Match: match, Opponent: opponent, Role: role, Outcome: outcome,
-		Moves: moves, Transcript: transcript, EndedAt: at(min),
+		Moves: moves, Transcript: transcript, Signature: "sig", Verified: true, EndedAt: at(min),
 	}
 }
 
@@ -93,6 +93,29 @@ func TestDisagreementFlagsAndRatingsDoNotMove(t *testing.T) {
 				t.Errorf("%s: %s flagged count %d", name, did, s.Flagged)
 			}
 		}
+	}
+}
+
+func TestAnUnverifiedReceiptIsNotEvidence(t *testing.T) {
+	// One side of a match, unsigned: it claims a win and must be believed by nobody, not even
+	// as an unconfirmed result. This is what a hand-written record looks like.
+	unsigned := receipt(x, "m1", o, "X", "xWins", "hash", 7, 10)
+	unsigned.Verified = false
+	unsigned.Signature = ""
+	ms := Matches([]Receipt{unsigned})
+	if ms[0].Status != Flagged {
+		t.Fatalf("status %q, want flagged", ms[0].Status)
+	}
+	if table := Table(ms); table[x].Games != 0 || table[o].Games != 0 || table[x].Rating != Seed {
+		t.Fatalf("an unsigned receipt was rated: %+v", table)
+	}
+
+	// And when the other side is honest, the pair is still not a confirmed result: the
+	// unsigned half cannot be checked.
+	honest := receipt(o, "m1", x, "O", "xWins", "hash", 7, 11)
+	ms = Matches([]Receipt{unsigned, honest})
+	if ms[0].Status != Flagged {
+		t.Fatalf("status %q, want flagged", ms[0].Status)
 	}
 }
 

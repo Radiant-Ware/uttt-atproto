@@ -16,6 +16,8 @@ type Snapshot = {
   moves: number
   /** RULESET-1 fingerprint of the position: what a result receipt names. */
   transcript: string
+  /** The actor's signature over the receipt, once the match is over. */
+  receipt?: string | null
   /** The sub-board the player to move must use; absent means a free move. */
   next_board?: number | null
   x_online: boolean
@@ -239,7 +241,7 @@ async function openMatch(event: Matched): Promise<void> {
   matchConn = rivet.match
     .getOrCreate(['match', event.match_id], {
       params: { token },
-      createWithInput: { x: event.x, o: event.o },
+      createWithInput: { match_id: event.match_id, x: event.x, o: event.o },
     })
     .connect()
   // Actor events arrive as argument lists; a handler that spreads the raw array would set
@@ -320,6 +322,7 @@ type Receipt = {
   moves: number
   transcript: string
   endedAt: string
+  signature?: string
 }
 
 const COLLECTION_RESULT = 'net.radiantware.uttt.result'
@@ -343,6 +346,7 @@ function receiptFor(snap: Snapshot): Receipt | null {
     moves: snap.moves,
     transcript: snap.transcript,
     endedAt: new Date().toISOString(),
+    ...(snap.receipt ? { signature: snap.receipt } : {}),
   }
 }
 
