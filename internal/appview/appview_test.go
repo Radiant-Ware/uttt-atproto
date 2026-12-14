@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +130,37 @@ func TestASourceFailureIsAnInternalError(t *testing.T) {
 	}
 	if body["error"] != "InternalServerError" {
 		t.Errorf("error %v", body["error"])
+	}
+}
+
+func TestStaticTypesTheRuntimeImageDoesNotKnow(t *testing.T) {
+	// The container has no /etc/mime.types, and Go's builtin table has no font types. Served
+	// as octet-stream, a webfont is refused and a favicon is downloaded and ignored.
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"uttt-logo.svg": "<svg/>",
+		"font.ttf":      "f",
+		"font.woff2":    "f",
+		"app.js":        "console.log(1)",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := server(t, newStub(t, nil))
+	srv.WebDir = dir
+	for name, want := range map[string]string{
+		"uttt-logo.svg": "image/svg+xml",
+		"font.ttf":      "font/ttf",
+		"font.woff2":    "font/woff2",
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+name, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", name, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != want {
+			t.Errorf("%s: content type %q, want %q", name, got, want)
+		}
 	}
 }

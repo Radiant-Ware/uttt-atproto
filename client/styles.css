@@ -17,6 +17,25 @@
   }
 }
 
+/* Public Sans, variable weight: one file covers 100–900, so the page carries two files
+   rather than a dozen cuts. The licence travels with them in fonts/OFL.txt. */
+@font-face {
+  font-family: "Public Sans";
+  src: url("/fonts/PublicSans-VariableFont_wght.ttf") format("truetype-variations"),
+       url("/fonts/PublicSans-VariableFont_wght.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Public Sans";
+  src: url("/fonts/PublicSans-Italic-VariableFont_wght.ttf") format("truetype-variations"),
+       url("/fonts/PublicSans-Italic-VariableFont_wght.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
 * { box-sizing: border-box; }
 
 body {
@@ -25,7 +44,9 @@ body {
   padding: 1.5rem 1rem 3rem;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Public Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
 }
 
 header h1 { font-size: 1.25rem; margin: 0 0 .25rem; }

@@ -324,11 +324,28 @@ func (s *Server) issueRivetToken(w http.ResponseWriter, r *http.Request) {
 
 // serveClient serves the built browser client, falling back to index.html so the OAuth
 // callback path (/oauth/callback) lands in the app rather than a 404.
+// staticTypes are the content types the client ships that a bare Go mime table does not know.
+// The SVG matters as much as the font: served as octet-stream, a favicon is downloaded and
+// ignored.
+var staticTypes = map[string]string{
+	".svg":   "image/svg+xml",
+	".ttf":   "font/ttf",
+	".woff2": "font/woff2",
+}
+
 func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
+	}
+	// The runtime image has no /etc/mime.types, so Go's mime table is the only mapping there
+	// is, and it does not know the font types we ship. Without these a browser gets
+	// application/octet-stream for the font and refuses to use it as a webfont.
+	if ext := filepath.Ext(r.URL.Path); ext != "" {
+		if ct, ok := staticTypes[strings.ToLower(ext)]; ok {
+			w.Header().Set("Content-Type", ct)
+		}
 	}
 	clean := path.Clean("/" + r.URL.Path)
 	file := filepath.Join(s.WebDir, clean)

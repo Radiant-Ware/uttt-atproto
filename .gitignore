@@ -27,5 +27,9 @@ result-*
 /PLAN.md
 /docs/
 
+# Design source files (logo, the full Public Sans family). What the page actually loads is
+# client/static/, which the build copies into dist/ — fonts/OFL.txt travels with it.
+/assets/
+
 # Rust build output
 game/target/

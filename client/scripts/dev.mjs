@@ -28,7 +28,14 @@ const devToken = [
   'dev',
 ].join('.')
 
-const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css' }
+const types = {
+  '.html': 'text/html',
+  '.js': 'application/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.ttf': 'font/ttf',
+  '.woff2': 'font/woff2',
+}
 
 async function proxy(res, path) {
   try {
