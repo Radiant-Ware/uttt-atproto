@@ -7,13 +7,13 @@ package appview
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -29,6 +29,7 @@ import (
 	"github.com/radiant-ware/uttt-atproto/internal/receipt"
 	"github.com/radiant-ware/uttt-atproto/internal/rules"
 	"github.com/radiant-ware/uttt-atproto/internal/store"
+	"github.com/radiant-ware/uttt-atproto/internal/throttle"
 )
 
 // Source is the part of the store the queries need. It is an interface so the handlers
@@ -82,14 +83,49 @@ type Server struct {
 	WebDir string
 	// Rivet is optional; without it the page is served but cannot start a game.
 	Rivet *Rivet
-	// ReceiptKey verifies the match actor's signature on result receipts. Nil means no
-	// receipt can be verified, so none is rated: better than rating an assertion.
-	ReceiptKey ed25519.PublicKey
+	// ReceiptKeys verify the match actor's signatures on result receipts, by key id. Empty
+	// means nothing can be verified, so nothing is rated: better than rating an assertion.
+	ReceiptKeys receipt.KeySet
+	// Tokens and Reads limit the two endpoints worth abusing: minting a game token costs an
+	// actor and a socket, and a public query folds the whole receipt table. Nil allows
+	// everything, which is what the tests and the tools want.
+	Tokens *throttle.Limiter
+	Reads  *throttle.Limiter
 }
 
 // New returns a server over src.
 func New(src Source) *Server {
-	return &Server{src: src, now: time.Now}
+	return &Server{
+		src:    src,
+		now:    time.Now,
+		Tokens: throttle.New(6, 3),    // a player reloads a page or three; a script waits
+		Reads:  throttle.New(120, 40), // a page asks for three; a loop gets a hundred
+	}
+}
+
+// clientIP is who to count a request against. The appview listens on loopback behind Caddy, so
+// the only peer that can reach it is the proxy: the client is the last address Caddy appended
+// to X-Forwarded-For. Taking the *first* value would let a client choose its own bucket by
+// sending a header, which is the classic way to defeat a per-caller limit.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if host != "127.0.0.1" && host != "::1" {
+		return host
+	}
+	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+		parts := strings.Split(forwarded, ",")
+		return strings.TrimSpace(parts[len(parts)-1])
+	}
+	return host
+}
+
+// throttleReply answers 429 for a caller that has spent its allowance.
+func throttleReply(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds()+0.5)))
+	writeError(w, http.StatusTooManyRequests, "RateLimited", "too many requests; wait a moment")
 }
 
 // ClientMetadata is the document the OAuth client_id resolves to. Every field here is
@@ -157,6 +193,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/config.js":
 		s.serveConfig(w)
 	case r.URL.Path == "/api/rivet-token":
+		if ok, wait := s.Tokens.Allow(clientIP(r)); !ok {
+			throttleReply(w, wait)
+			return
+		}
 		s.issueRivetToken(w, r)
 	case r.URL.Path == "/client-metadata.json", r.URL.Path == "/oauth/client-metadata.json":
 		w.Header().Set("Content-Type", "application/json")
@@ -165,6 +205,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.MetadataV2())
 	case strings.HasPrefix(r.URL.Path, "/xrpc/"):
+		if ok, wait := s.Reads.Allow(clientIP(r)); !ok {
+			throttleReply(w, wait)
+			return
+		}
 		s.xrpc(w, r)
 	case s.WebDir != "":
 		s.serveClient(w, r)
@@ -600,15 +644,25 @@ type getLeaderboardPlayer struct {
 // serveReceiptKey publishes the public half of the actor's signing key, so a third party can
 // check a receipt without asking this service whether to believe it.
 func (s *Server) serveReceiptKey(w http.ResponseWriter) {
-	if len(s.ReceiptKey) != ed25519.PublicKeySize {
-		writeError(w, http.StatusNotFound, "NotFound", "this deployment publishes no receipt key")
+	if len(s.ReceiptKeys) == 0 {
+		writeError(w, http.StatusNotFound, "NotFound", "this deployment publishes no receipt keys")
 		return
 	}
-	writeJSON(w, map[string]string{
-		"algorithm": "ed25519",
-		"publicKey": base64.RawURLEncoding.EncodeToString(s.ReceiptKey),
-		"statement": receipt.Version,
-	})
+	// A list, sorted by id, so the document is stable across requests and a rotating key can
+	// be added without invalidating the old one.
+	type key struct {
+		ID        string `json:"id"`
+		PublicKey string `json:"publicKey"`
+	}
+	keys := make([]key, 0, len(s.ReceiptKeys))
+	for _, id := range s.ReceiptKeys.IDs() {
+		keys = append(keys, key{ID: id, PublicKey: base64.RawURLEncoding.EncodeToString(s.ReceiptKeys[id])})
+	}
+	writeJSON(w, struct {
+		Algorithm string `json:"algorithm"`
+		Statement string `json:"statement"`
+		Keys      []key  `json:"keys"`
+	}{"ed25519", receipt.Version, keys})
 }
 
 // verified marks each receipt with whether its signature checks out. Everything downstream —
@@ -616,8 +670,7 @@ func (s *Server) serveReceiptKey(w http.ResponseWriter) {
 func (s *Server) verified(rs []rating.Receipt) []rating.Receipt {
 	out := make([]rating.Receipt, len(rs))
 	for i, r := range rs {
-		r.Verified = len(s.ReceiptKey) == ed25519.PublicKeySize &&
-			receipt.Verify(s.ReceiptKey, r.Match, r.Outcome, r.Moves, r.Transcript, r.Signature) == nil
+		r.Verified = s.ReceiptKeys.Verify(r.Match, r.Outcome, r.Moves, r.Transcript, r.Signature) == nil
 		out[i] = r
 	}
 	return out

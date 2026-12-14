@@ -38,7 +38,7 @@ func main() {
 		rivetAdmin  = flag.String("rivet-admin-token", os.Getenv("RIVET_ADMIN_TOKEN"), "control plane admin token (never leaves the server)")
 		rivetNS     = flag.String("rivet-namespace", envOr("RIVET_NAMESPACE", "default"), "control plane namespace")
 		rivetPublic = flag.String("rivet-public-url", os.Getenv("RIVET_PUBLIC_URL"), "what the browser connects to")
-		receiptKey  = flag.String("receipt-key", os.Getenv("UTTT_RECEIPT_PUBKEY"), "base64url ed25519 key that verifies result receipts")
+		receiptKeys = flag.String("receipt-keys", os.Getenv("UTTT_RECEIPT_KEYS"), "k1=<base64url ed25519 key>,... that verify result receipts")
 	)
 	flag.Parse()
 	if *dbURL == "" {
@@ -57,14 +57,15 @@ func main() {
 	handler := appview.New(st)
 	handler.PublicURL = strings.TrimSuffix(*public, "/")
 	handler.WebDir = *web
-	if *receiptKey != "" {
-		pub, err := receipt.PublicKey(*receiptKey)
+	if *receiptKeys != "" {
+		set, err := receipt.ParseKeySet(*receiptKeys)
 		if err != nil {
-			log.Fatalf("appview: receipt key: %v", err)
+			log.Fatalf("appview: receipt keys: %v", err)
 		}
-		handler.ReceiptKey = pub
+		handler.ReceiptKeys = set
+		log.Printf("appview: %d receipt key(s) loaded", len(set))
 	} else {
-		log.Printf("appview: no UTTT_RECEIPT_PUBKEY; result receipts cannot be verified and will not be rated")
+		log.Printf("appview: no UTTT_RECEIPT_KEYS; result receipts cannot be verified and will not be rated")
 	}
 	if *rivetAPI != "" && *rivetAdmin != "" {
 		handler.Rivet = &appview.Rivet{

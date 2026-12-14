@@ -62,6 +62,33 @@ Objects live on a local volume (`rivet_objects`). The bunny S3 backend is config
 and ready to switch on: exchange `FILE_SYSTEM__PATH` for the `S3__*` variables when its behaviour
 is understood.
 
+## Receipt keys and rotation
+
+The actor node signs each finished match's receipt with `UTTT_RECEIPT_KEY` (base64url Ed25519
+seed) under the id `UTTT_RECEIPT_KEY_ID` (default `k1`). The appview holds only the public
+halves, in `UTTT_RECEIPT_KEYS=k1=<pub>,k2=<pub>`, and publishes them at
+`https://uttt.wickd.xyz/receipt-key.json`.
+
+A signature is `<key id>.<base64url>`, so a deployment can hold several keys at once:
+
+```sh
+# rotate: generate a key, sign with it, keep the old one published until its receipts age out
+UTTT_RECEIPT_KEY=<new seed>  UTTT_RECEIPT_KEY_ID=k2   # on the node, then restart it
+UTTT_RECEIPT_KEYS=k1=<old>,k2=<new>                  # on the appview, then restart it
+```
+
+A receipt signed by a key that is not in the set is not verified, and an unverified receipt is
+flagged and unrated — so removing a key from the set un-rates everything it signed, including
+matches on players' profiles. Remove a key only when that is what you mean.
+
+## Limits
+
+Two endpoints are rate limited per client IP, in a token bucket: `/api/rivet-token` at 6/min
+(burst 3) and the public `/xrpc/*` queries at 120/min (burst 40). A refusal is `429` with
+`Retry-After`. The address counted is the last hop Caddy appended to `X-Forwarded-For`, because
+the appview listens on loopback and a client that sets its own header must not get a fresh
+bucket.
+
 ## Health
 
 ```sh

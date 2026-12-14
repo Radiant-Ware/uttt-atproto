@@ -15,6 +15,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 )
 
 // Version is the first line of the statement: a receipt signed for a different scheme must
@@ -41,17 +43,62 @@ func PublicKey(encoded string) (ed25519.PublicKey, error) {
 	return ed25519.PublicKey(raw), nil
 }
 
-// Verify checks one receipt's signature. An empty signature, a malformed one and a wrong one
-// are all failures: there is no "unsigned but fine" path, because that is exactly what a
-// forgery looks like.
-func Verify(pub ed25519.PublicKey, match, outcome string, moves int, transcript, signature string) error {
-	if len(pub) != ed25519.PublicKeySize {
-		return errors.New("receipt: no verification key configured")
+// KeySet is the set of keys a deployment accepts, by id. A signature names the key that made
+// it, so a key can be rotated — the new one is added here, the old one stays until its
+// receipts have aged out — and so several nodes can each sign with their own key.
+type KeySet map[string]ed25519.PublicKey
+
+// ParseKeySet reads `id=<base64url pubkey>,id=<base64url pubkey>`, the form an environment
+// variable can hold.
+func ParseKeySet(spec string) (KeySet, error) {
+	set := KeySet{}
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, encoded, ok := strings.Cut(part, "=")
+		if !ok || strings.TrimSpace(id) == "" {
+			return nil, fmt.Errorf("receipt: key set entry %q is not id=<key>", part)
+		}
+		pub, err := PublicKey(strings.TrimSpace(encoded))
+		if err != nil {
+			return nil, fmt.Errorf("receipt: key %q: %w", id, err)
+		}
+		set[strings.TrimSpace(id)] = pub
 	}
-	if signature == "" {
-		return ErrBadSignature
+	if len(set) == 0 {
+		return nil, errors.New("receipt: no keys configured")
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(signature)
+	return set, nil
+}
+
+// IDs lists the key ids, sorted.
+func (ks KeySet) IDs() []string {
+	ids := make([]string, 0, len(ks))
+	for id := range ks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// Verify checks one receipt's signature, which is `<key id>.<base64url signature>`. Every
+// failure mode — no signature, an unknown key, a malformed one, a wrong one — is the same
+// answer, because there is no "unsigned but fine" path: that is what a forgery looks like.
+func (ks KeySet) Verify(match, outcome string, moves int, transcript, signature string) error {
+	if len(ks) == 0 {
+		return errors.New("receipt: no verification keys configured")
+	}
+	id, encoded, ok := strings.Cut(signature, ".")
+	if !ok || id == "" || encoded == "" {
+		return fmt.Errorf("%w: signature does not name a key", ErrBadSignature)
+	}
+	pub, ok := ks[id]
+	if !ok {
+		return fmt.Errorf("%w: unknown key %q", ErrBadSignature, id)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
 		return fmt.Errorf("%w: not base64url", ErrBadSignature)
 	}

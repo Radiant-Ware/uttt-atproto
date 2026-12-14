@@ -182,6 +182,13 @@ pub fn receipt_statement(match_id: &str, outcome: &str, moves: usize, transcript
     format!("uttt.receipt/v1\n{match_id}\n{outcome}\n{moves}\n{transcript}")
 }
 
+/// The key id this actor signs under, from `UTTT_RECEIPT_KEY_ID`. Named in the signature so a
+/// deployment can hold several keys at once: a new node signs with its own, and the verifier
+/// keeps the old one until the receipts it signed have aged out.
+fn signing_key_id() -> String {
+    std::env::var("UTTT_RECEIPT_KEY_ID").unwrap_or_else(|_| "k1".into())
+}
+
 /// The signing key, from `UTTT_RECEIPT_KEY` (base64url, 32 bytes). Absent means the actor
 /// plays but signs nothing: the receipts still reach the network and are not believed, which
 /// is the honest outcome for a deployment that never configured a key.
@@ -209,7 +216,10 @@ fn signature_for(match_id: &str, m: &MatchState) -> Option<String> {
         m.moves.len(),
         &rules::fingerprint(&m.state),
     );
-    Some(URL_SAFE_NO_PAD.encode(key.sign(statement.as_bytes()).to_bytes()))
+    // `<key id>.<base64url signature>`: the verifier needs to know which key to try before it
+    // can check anything, and the id travels with the signature rather than in a second field.
+    let signature = URL_SAFE_NO_PAD.encode(key.sign(statement.as_bytes()).to_bytes());
+    Some(format!("{}.{signature}", signing_key_id()))
 }
 
 /// The event a change produces, from the same read as the snapshot so the two cannot disagree.
@@ -597,7 +607,7 @@ mod tests {
             "817f37ba77a7e6defb80721814f806485d996b855fb526cfe366a148a0b41bb5",
         );
         let signature = URL_SAFE_NO_PAD.encode(key.sign(statement.as_bytes()).to_bytes());
-        println!("SIGNATURE={signature}");
+        println!("SIGNATURE=k1.{signature}");
         assert_eq!(signature.len(), 86, "64 bytes is 86 base64url characters");
         assert_eq!(
             statement,

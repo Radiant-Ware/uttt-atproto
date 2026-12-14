@@ -22,7 +22,7 @@ var testSeed = func() []byte {
 var testKey = ed25519.NewKeyFromSeed(testSeed)
 
 func sign(match, outcome string, moves int, transcript string) string {
-	return base64.RawURLEncoding.EncodeToString(
+	return "k1." + base64.RawURLEncoding.EncodeToString(
 		ed25519.Sign(testKey, receipt.Statement(match, outcome, moves, transcript)))
 }
 
@@ -230,8 +230,13 @@ func TestTheReceiptKeyIsPublished(t *testing.T) {
 	if body["algorithm"] != "ed25519" || body["statement"] != "uttt.receipt/v1" {
 		t.Fatalf("key document %v", body)
 	}
-	if body["publicKey"] != base64.RawURLEncoding.EncodeToString(testKey.Public().(ed25519.PublicKey)) {
-		t.Errorf("published key %v does not match the key the server verifies with", body["publicKey"])
+	keys := body["keys"].([]any)
+	if len(keys) != 1 {
+		t.Fatalf("keys %v", keys)
+	}
+	first := keys[0].(map[string]any)
+	if first["id"] != "k1" || first["publicKey"] != base64.RawURLEncoding.EncodeToString(testKey.Public().(ed25519.PublicKey)) {
+		t.Errorf("published key %v does not match the key the server verifies with", first)
 	}
 	// With no key configured the endpoint says so rather than publishing an empty one.
 	bare := newFixture(t, nil)

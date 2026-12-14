@@ -35,9 +35,11 @@ services:
       RIVET_ADMIN_TOKEN: ${RIVET_ADMIN_TOKEN:?set RIVET_ADMIN_TOKEN in .env}
       RIVET_NAMESPACE: default
       RIVET_PUBLIC_URL: https://rivet.wickd.xyz
-      # The public half of the actor's receipt key. Without it the appview cannot verify a
-      # receipt, and an unverified receipt is not rated — which is the safe failure.
-      UTTT_RECEIPT_PUBKEY: ${UTTT_RECEIPT_PUBKEY:-}
+      # The public halves of the actors' receipt keys, as k1=<key>,k2=<key>. Without them the
+      # appview cannot verify a receipt, and an unverified receipt is not rated — which is the
+      # safe failure. Adding an entry is how a key is rotated: the old one keeps verifying the
+      # receipts it signed until they age out.
+      UTTT_RECEIPT_KEYS: ${UTTT_RECEIPT_KEYS:-}
     volumes:
       - ./web:/web:ro
     command: ["-addr", "127.0.0.1:8090", "-web", "/web", "-public-url", "https://uttt.wickd.xyz"]
@@ -111,8 +113,10 @@ services:
       UTTT_LXM: net.radiantware.uttt.match
       # The actor's signing seed: it signs each finished match's receipt so a record in a
       # player's repository can be checked against what the actor decided. Never served to a
-      # client, and the appview only gets the public half.
+      # client, and the appview only gets the public halves. On a second node, give it its own
+      # seed and id and add the id to UTTT_RECEIPT_KEYS.
       UTTT_RECEIPT_KEY: ${UTTT_RECEIPT_KEY:-}
+      UTTT_RECEIPT_KEY_ID: ${UTTT_RECEIPT_KEY_ID:-k1}
     depends_on:
       - rivet-engine
 

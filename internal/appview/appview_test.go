@@ -16,6 +16,7 @@ import (
 	"github.com/radiant-ware/uttt-atproto/internal/game"
 	"github.com/radiant-ware/uttt-atproto/internal/lexicon"
 	"github.com/radiant-ware/uttt-atproto/internal/rating"
+	"github.com/radiant-ware/uttt-atproto/internal/receipt"
 	"github.com/radiant-ware/uttt-atproto/internal/rules"
 	"github.com/radiant-ware/uttt-atproto/internal/store"
 )
@@ -120,7 +121,7 @@ func call(t *testing.T, srv *Server, path string, params map[string]string) (*ht
 func server(t *testing.T, src Source) *Server {
 	s := New(src)
 	s.now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
-	s.ReceiptKey = testKey.Public().(ed25519.PublicKey)
+	s.ReceiptKeys = receipt.KeySet{"k1": testKey.Public().(ed25519.PublicKey)}
 	return s
 }
 
